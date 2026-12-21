@@ -102,7 +102,7 @@ export default function ScoreCard({ score, balls, maxOvers, firstInnings, lastUp
             <span key={`e${i}`} className="chip empty" aria-hidden>·</span>
           ))}
         </div>
-        <div className="right mono" style={{ color: '#c5ccd9' }}>Next &nbsp;/&nbsp; Over {overDone ? currentOver + 2 : currentOver + 1}</div>
+        <div className="right mono" style={{ color: '#c5ccd9' }}>Next &nbsp;/&nbsp; Over {currentOver + 2}</div>
       </div>
     </section>
   );
