@@ -27,9 +27,22 @@ function usedLastMinute(name, now = Date.now()) {
   return arr.length;
 }
 
+// Free tiers also cap requests per day (Groq: 100/day per model). Commentary fires on every ball,
+// so it may only spend a slice of the daily budget; the rest is kept for Ask and moderation.
+const dayCalls = {};
+function usedLastDay(name, now = Date.now()) {
+  const arr = (dayCalls[name] || []).filter((t) => now - t < 86400000);
+  dayCalls[name] = arr;
+  return arr.length;
+}
+
 function available(name, priority = 'high') {
   const p = config.ai.providers[name];
   if (!p || !p.key || cooldownUntil[name] > Date.now()) return false;
+  if (p.rpd) {
+    const dayShare = priority === 'low' ? Math.floor(p.rpd * config.ai.commentaryDayShare) : p.rpd;
+    if (usedLastDay(name) >= dayShare) return false;
+  }
   const rpm = p.rpm;
   if (!rpm) return true;
   const reserve = Math.max(2, Math.ceil(rpm * 0.4));
@@ -59,7 +72,10 @@ async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 
       // keep a short, key-free reason so /api/health/details shows why a provider fails
       const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200);
       usage.lastError[name] = `${res.status} ${body}`;
-      if (res.status === 429 || res.status >= 500) {
+      if (res.status === 429 && /per day|RPD|quota/i.test(body)) {
+        // a daily cap, not a burst: retrying every minute would only add failures; wait an hour
+        cooldownUntil[name] = Date.now() + 60 * 60000;
+      } else if (res.status === 429 || res.status >= 500) {
         const retry = Number(res.headers.get('retry-after'));
         cooldownUntil[name] = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : 60000);
       } else if (res.status === 401 || res.status === 403 || res.status === 404) {
@@ -91,6 +107,7 @@ async function complete(order, messages, opts = {}) {
   for (const name of order) {
     if (!available(name, opts.priority)) continue;
     (recentCalls[name] ||= []).push(Date.now());
+    (dayCalls[name] ||= []).push(Date.now());
     try {
       return { text: await callProvider(name, messages, opts), source: name };
     } catch (e) {
@@ -368,6 +385,8 @@ function status() {
       failures: usage.failures[n] || 0,
       lastError: usage.lastError[n] || null,
       rpmLimit: config.ai.providers[n].rpm || null,
+      usedLastDay: usedLastDay(n),
+      rpdLimit: config.ai.providers[n].rpd || null,
       usedLastMinute: usedLastMinute(n),
     }])
   );

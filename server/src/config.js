@@ -29,6 +29,7 @@ const config = {
   chat: { limit: int('CHAT_LIMIT', 5), windowMs: int('CHAT_WINDOW_MS', 10000) },
   ai: {
     timeoutMs: int('AI_TIMEOUT_MS', 4000),
+    commentaryDayShare: Number(process.env.AI_COMMENTARY_DAY_SHARE || 0.3), // commentary may use 30% of a daily cap
     providers: {
       nvidia: {
         key: process.env.NVIDIA_API_KEY,
@@ -41,7 +42,8 @@ const config = {
         baseUrl: 'https://api.groq.com/openai/v1',
         // llama-3.1-8b-instant became enterprise-only (404 on normal keys), gpt-oss-20b is the fastest public model
         model: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
-        rpm: int('GROQ_RPM', 10), // the live key's limit per Groq's own 429 message; raise via env if the plan allows
+        rpm: int('GROQ_RPM', 10),
+        rpd: int('GROQ_RPD', 100), // free plan: 100 requests per day per model // the live key's limit per Groq's own 429 message; raise via env if the plan allows
         extra: { reasoning_effort: 'low' },
         reasoning: true,
       },
@@ -51,6 +53,7 @@ const config = {
         // gemini-2.0-flash was retired; the API's own 404 names gemini-3.8-flash as the replacement
         model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
         rpm: int('GEMINI_RPM', 10),
+        rpd: int('GEMINI_RPD', 20), // free plan daily cap is small; the 429 tells us when it is spent
         extra: { reasoning_effort: 'low' },
         reasoning: true,
       },

@@ -91,4 +91,29 @@ describe('AI request budget', () => {
     delete process.env.GROQ_API_KEY;
     delete process.env.GROQ_RPM;
   });
+
+  test('commentary spends only its share of the daily cap; a daily 429 pauses the provider', async () => {
+    jest.resetModules();
+    process.env.GROQ_API_KEY = 'test-key';
+    process.env.GROQ_RPM = '1000';
+    process.env.GROQ_RPD = '10';
+    let n = 0;
+    global.fetch = jest.fn(async () => {
+      n += 1;
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'ALLOW' } }] }), headers: { get: () => null } };
+    });
+    const fresh = require('../src/ai');
+    const ball = { over: 0, ballInOver: 1, bowler: 'A', batter: 'B', runsBat: 0, extras: 0, extraType: null, isWicket: false, totalRuns: 0, totalWickets: 0, battingTeam: 'X' };
+    for (let i = 0; i < 10; i++) await fresh.commentary(ball, { useAi: true });
+    expect(n).toBe(3); // 30% of 10 per day
+    expect((await fresh.moderate('nice shot')).source).toBe('groq');
+
+    // the provider says the day is used up: it is skipped instead of retried every ball
+    global.fetch = jest.fn(async () => ({ ok: false, status: 429, text: async () => 'Rate limit reached on requests per day (RPD)', headers: { get: () => null } }));
+    expect((await fresh.moderate('good game')).source).toBe('rules');
+    expect(fresh.status().groq.coolingDownForMs).toBeGreaterThan(30 * 60000);
+    delete process.env.GROQ_API_KEY;
+    delete process.env.GROQ_RPM;
+    delete process.env.GROQ_RPD;
+  });
 });
