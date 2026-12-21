@@ -1,0 +1,35 @@
+# Render Blueprint: one click creates the backend service.
+# Secrets are marked sync:false, so Render asks for them in its dashboard and they never live in git.
+services:
+  - type: web
+    name: krikbuzz-api
+    runtime: node
+    region: singapore        # closest Render region to India, same region as the Neon database
+    plan: free
+    rootDir: server
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: BALL_INTERVAL_MS
+        value: "2500"
+      - key: MAX_OVERS
+        value: "10"
