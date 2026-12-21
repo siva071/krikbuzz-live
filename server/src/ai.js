@@ -17,9 +17,23 @@ const { oversString } = require('./cricket');
 const cooldownUntil = {};
 const usage = { calls: {}, failures: {}, lastError: {} };
 
-function available(name) {
+// Per-provider request budget (requests per minute). Fan-facing calls (Ask, moderation) are
+// "high" priority; commentary is "low" and may only use the budget minus a reserve, so a busy
+// match can never starve the features a fan is waiting on.
+const recentCalls = {};
+function usedLastMinute(name, now = Date.now()) {
+  const arr = (recentCalls[name] || []).filter((t) => now - t < 60000);
+  recentCalls[name] = arr;
+  return arr.length;
+}
+
+function available(name, priority = 'high') {
   const p = config.ai.providers[name];
-  return p && p.key && !(cooldownUntil[name] > Date.now());
+  if (!p || !p.key || cooldownUntil[name] > Date.now()) return false;
+  const rpm = p.rpm;
+  if (!rpm) return true;
+  const reserve = Math.max(2, Math.ceil(rpm * 0.4));
+  return usedLastMinute(name) < (priority === 'low' ? rpm - reserve : rpm);
 }
 
 async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 } = {}) {
@@ -73,9 +87,10 @@ async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 
 }
 
 /** Try providers in order; returns { text, source } or null if all failed / none configured. */
-async function complete(order, messages, opts) {
+async function complete(order, messages, opts = {}) {
   for (const name of order) {
-    if (!available(name)) continue;
+    if (!available(name, opts.priority)) continue;
+    (recentCalls[name] ||= []).push(Date.now());
     try {
       return { text: await callProvider(name, messages, opts), source: name };
     } catch (e) {
@@ -153,7 +168,7 @@ async function commentary(ball, { useAi = true, recent = [] } = {}) {
         'Do not repeat phrasing from the recent lines.',
     },
     { role: 'user', content: `Delivery: ${JSON.stringify(facts)}\nRecent lines: ${JSON.stringify(recent.slice(-3))}` },
-  ], { maxTokens: 60, temperature: 0.8 });
+  ], { maxTokens: 60, temperature: 0.8, priority: 'low' });
   if (!res) return fallback;
   const text = clean(res.text);
   // the over marker is prefixed by us, so the AI cannot get it wrong
@@ -185,8 +200,8 @@ function matchFacts(meta, card) {
       topScorer: topBat ? { name: topBat.name, runs: topBat.runs, balls: topBat.balls } : null,
       bestBowler: topBowl ? { name: topBowl.name, wickets: topBowl.wickets, runs: topBowl.runs, overs: topBowl.oversText } : null,
       lastOver: lastOver ? { over: lastOver.over + 1, runs: lastOver.runs, wickets: lastOver.wickets, bowler: lastOver.bowler } : null,
-      batters: inn.batters.map((x) => ({ name: x.name, runs: x.runs, balls: x.balls, fours: x.fours, sixes: x.sixes, out: x.out })),
-      bowlers: inn.bowlers.map((x) => ({ name: x.name, overs: x.oversText, runs: x.runs, wickets: x.wickets })),
+      batters: inn.batters.map((x) => ({ name: x.name, runs: x.runs, balls: x.balls, fours: x.fours, sixes: x.sixes, strikeRate: x.strikeRate, out: x.out })),
+      bowlers: inn.bowlers.map((x) => ({ name: x.name, overs: x.oversText, runs: x.runs, wickets: x.wickets, economy: x.economy })),
       fallOfWickets: inn.fallOfWickets,
     };
   });
@@ -352,6 +367,8 @@ function status() {
       calls: usage.calls[n] || 0,
       failures: usage.failures[n] || 0,
       lastError: usage.lastError[n] || null,
+      rpmLimit: config.ai.providers[n].rpm || null,
+      usedLastMinute: usedLastMinute(n),
     }])
   );
 }

@@ -34,12 +34,14 @@ const config = {
         key: process.env.NVIDIA_API_KEY,
         baseUrl: 'https://integrate.api.nvidia.com/v1',
         model: process.env.NVIDIA_MODEL || 'meta/llama-3.1-8b-instruct',
+        rpm: int('NVIDIA_RPM', 40),
       },
       groq: {
         key: process.env.GROQ_API_KEY,
         baseUrl: 'https://api.groq.com/openai/v1',
         // llama-3.1-8b-instant became enterprise-only (404 on normal keys), gpt-oss-20b is the fastest public model
         model: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
+        rpm: int('GROQ_RPM', 10), // the live key's limit per Groq's own 429 message; raise via env if the plan allows
         extra: { reasoning_effort: 'low' },
         reasoning: true,
       },
@@ -48,6 +50,7 @@ const config = {
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
         // gemini-2.0-flash was retired; the API's own 404 names gemini-3.8-flash as the replacement
         model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+        rpm: int('GEMINI_RPM', 10),
         extra: { reasoning_effort: 'low' },
         reasoning: true,
       },

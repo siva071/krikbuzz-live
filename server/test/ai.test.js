@@ -70,3 +70,25 @@ describe('moderation', () => {
     expect((await ai.moderate(t)).blocked).toBe(false);
   });
 });
+
+describe('AI request budget', () => {
+  test('commentary leaves a reserve so Ask and moderation are never starved', async () => {
+    jest.resetModules();
+    process.env.GROQ_API_KEY = 'test-key';
+    process.env.GROQ_RPM = '10';
+    const calls = [];
+    global.fetch = jest.fn(async (_url, opts) => {
+      calls.push(JSON.parse(opts.body).messages[0].content.slice(0, 20));
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'ALLOW' } }] }), headers: { get: () => null } };
+    });
+    const fresh = require('../src/ai');
+    const ball = { over: 0, ballInOver: 1, bowler: 'A', batter: 'B', runsBat: 0, extras: 0, extraType: null, isWicket: false, totalRuns: 0, totalWickets: 0, battingTeam: 'X' };
+    for (let i = 0; i < 20; i++) await fresh.commentary(ball, { useAi: true });
+    const commentaryCalls = calls.length;
+    expect(commentaryCalls).toBe(6); // 10 rpm minus a reserve of 4
+    const mod = await fresh.moderate('nice shot');
+    expect(mod.source).toBe('groq'); // the reserve is still there for a fan-facing call
+    delete process.env.GROQ_API_KEY;
+    delete process.env.GROQ_RPM;
+  });
+});
