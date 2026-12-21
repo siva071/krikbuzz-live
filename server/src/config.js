@@ -38,12 +38,18 @@ const config = {
       groq: {
         key: process.env.GROQ_API_KEY,
         baseUrl: 'https://api.groq.com/openai/v1',
-        model: process.env.GROQ_MODEL || 'llama-3.1-8b-instant',
+        // llama-3.1-8b-instant became enterprise-only (404 on normal keys), gpt-oss-20b is the fastest public model
+        model: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
+        extra: { reasoning_effort: 'low' },
+        reasoning: true,
       },
       gemini: {
         key: process.env.GEMINI_API_KEY,
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-        model: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+        // gemini-2.0-flash was retired; the API's own 404 names gemini-3.8-flash as the replacement
+        model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+        extra: { reasoning_effort: 'low' },
+        reasoning: true,
       },
     },
   },

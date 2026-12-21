@@ -31,7 +31,14 @@ async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 
     const res = await fetch(`${p.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${p.key}` },
-      body: JSON.stringify({ model: p.model, messages, max_tokens: maxTokens, temperature }),
+      // reasoning models spend tokens thinking before they answer; give them room or the reply comes back empty
+      body: JSON.stringify({
+        model: p.model,
+        messages,
+        max_tokens: p.reasoning ? Math.max(maxTokens * 6, 400) : maxTokens,
+        temperature,
+        ...(p.extra || {}),
+      }),
       signal: ctrl.signal,
     });
     if (!res.ok) {
