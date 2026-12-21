@@ -111,7 +111,13 @@ class Simulator {
     this.lastBallAt = Date.now();
 
     // serverTs = moment of broadcast, lets clients (and our load test) measure delivery latency
-    const msg = { ...saved, score: cricket.liveScore(saved, this.state.maxOvers), serverTs: Date.now() };
+    const msg = {
+      ...saved,
+      score: cricket.liveScore(saved, this.state.maxOvers),
+      // which over is open for predictions after this ball, so clients lock/unlock without polling
+      predictionWindow: this.predictionWindow(),
+      serverTs: Date.now(),
+    };
     this.hub && this.hub.publish(this.matchId, msg); // then broadcast
 
     this.queueCommentary(saved);
