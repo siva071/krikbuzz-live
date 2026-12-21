@@ -34,9 +34,21 @@ class Simulator {
 
   async start() {
     await repo.matches.ensureDemo(this.maxOvers);
-    const m = await repo.matches.get(this.matchId);
+    let m = await repo.matches.get(this.matchId);
+    // The configured match length wins, and the DB row is updated to match, so the UI
+    // (which reads max_overs from the row) and the simulator can never disagree.
+    if (m.max_overs !== this.maxOvers) {
+      await repo.matches.setMaxOvers(this.matchId, this.maxOvers);
+      m = await repo.matches.get(this.matchId);
+    }
     this.meta = m;
-    this.state = m.state && m.state.gameNo ? m.state : cricket.newGame(m.game_no || 1, m.max_overs);
+    const saved = m.state && m.state.gameNo ? m.state : null;
+    if (saved && saved.maxOvers === this.maxOvers) {
+      this.state = saved; // resume exactly where we stopped
+    } else {
+      // no saved game, or one played to a different length: start a clean game
+      this.state = cricket.newGame((m.game_no || 0) + (saved ? 1 : 0) || 1, this.maxOvers);
+    }
     this.random = cricket.rng(crypto.randomInt(1, 2 ** 31));
     this.running = true;
     this.schedule();

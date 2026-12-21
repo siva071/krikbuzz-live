@@ -58,6 +58,9 @@ const matches = {
     );
     return rows[0] || null;
   },
+  async setMaxOvers(id, maxOvers) {
+    await db.query(`UPDATE matches SET max_overs = $2, updated_at = now() WHERE id = $1`, [id, maxOvers]);
+  },
   async setStatus(id, status) {
     await db.query(`UPDATE matches SET status = $2, updated_at = now() WHERE id = $1`, [id, status]);
   },

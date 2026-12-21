@@ -170,3 +170,11 @@ describe('ask the match', () => {
     expect(b.body.refused).toBe(true);
   });
 });
+
+describe('match length', () => {
+  test('simulator and match row always agree on max overs', async () => {
+    const m = (await api().get('/api/matches/demo')).body.match;
+    expect(m.maxOvers).toBe(ctx.server.sim.state.maxOvers);
+    expect(ctx.server.sim.state.legalBalls).toBeLessThanOrEqual(m.maxOvers * 6);
+  });
+});

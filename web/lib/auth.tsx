@@ -25,6 +25,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!getToken()) {
+      // the token lives in localStorage, which only exists on the client
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setReady(true);
       return;
     }
