@@ -2,6 +2,8 @@ const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const compression = require('compression');
+const onHeaders = require('on-headers');
 const config = require('./config');
 const db = require('./db');
 const repo = require('./repo');
@@ -48,6 +50,18 @@ async function createServer({ simulator = config.simulator.enabled, intervalMs, 
   app.disable('x-powered-by');
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cors({ origin: config.corsOrigins.includes('*') ? true : config.corsOrigins }));
+  // Server-Timing: lets anyone (browser devtools, Postman, our tests) see how much of a
+  // response time is our server versus the network
+  app.use((req, res, next) => {
+    const start = process.hrtime.bigint();
+    onHeaders(res, () => {
+      const ms = Number(process.hrtime.bigint() - start) / 1e6;
+      res.setHeader('Server-Timing', `app;dur=${ms.toFixed(1)}`);
+    });
+    next();
+  });
+  // gzip larger JSON (a full replay of balls is ~100 KB raw, ~10 KB gzipped); tiny bodies are left alone
+  app.use(compression({ threshold: 1024 }));
   app.use(express.json({ limit: '10kb' }));
   app.get('/', (_req, res) => res.json({ name: 'Krikbuzz Live API', health: '/api/health', ws: '/ws?matchId=demo&since=0' }));
   app.use('/api', buildRouter({ hub, sim }));
