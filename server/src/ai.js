@@ -1,0 +1,332 @@
+/**
+ * One entry point for every LLM call, with an automatic fallback chain.
+ *
+ *   commentary : NVIDIA -> Groq -> Gemini -> template ("auto")
+ *   ask / mod  : Groq   -> Gemini -> NVIDIA -> deterministic code
+ *
+ * A provider that returns 429/5xx or times out is put on cooldown, so the next
+ * call skips it immediately instead of waiting for another timeout.
+ *
+ * Grounding rule (no invented numbers): every number in an AI sentence must
+ * already exist in the facts we computed from the database. If not, we discard
+ * the AI text and use the deterministic version.
+ */
+const config = require('./config');
+const { oversString } = require('./cricket');
+
+const cooldownUntil = {};
+const usage = { calls: {}, failures: {} };
+
+function available(name) {
+  const p = config.ai.providers[name];
+  return p && p.key && !(cooldownUntil[name] > Date.now());
+}
+
+async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 } = {}) {
+  const p = config.ai.providers[name];
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), config.ai.timeoutMs);
+  usage.calls[name] = (usage.calls[name] || 0) + 1;
+  try {
+    const res = await fetch(`${p.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${p.key}` },
+      body: JSON.stringify({ model: p.model, messages, max_tokens: maxTokens, temperature }),
+      signal: ctrl.signal,
+    });
+    if (res.status === 429 || res.status >= 500) {
+      const retry = Number(res.headers.get('retry-after'));
+      cooldownUntil[name] = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : 60000);
+      throw new Error(`${name} ${res.status}`);
+    }
+    if (!res.ok) throw new Error(`${name} ${res.status}`);
+    const json = await res.json();
+    const text = json.choices?.[0]?.message?.content?.trim();
+    if (!text) throw new Error(`${name} empty`);
+    return text;
+  } catch (e) {
+    usage.failures[name] = (usage.failures[name] || 0) + 1;
+    if (e.name === 'AbortError') cooldownUntil[name] = Date.now() + 15000;
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Try providers in order; returns { text, source } or null if all failed / none configured. */
+async function complete(order, messages, opts) {
+  for (const name of order) {
+    if (!available(name)) continue;
+    try {
+      return { text: await callProvider(name, messages, opts), source: name };
+    } catch (e) {
+      console.warn(`[ai] ${e.message}, falling back`);
+    }
+  }
+  return null;
+}
+
+// ---------- grounding helpers ----------
+
+const numbersIn = (s) => (String(s).match(/\d+(?:\.\d+)?/g) || []).map(Number);
+
+/** True when every number in `text` appears somewhere in `facts`. */
+function isGrounded(text, facts) {
+  const allowed = new Set(numbersIn(JSON.stringify(facts)));
+  return numbersIn(text).every((n) => allowed.has(n));
+}
+
+const clean = (t) => t.replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s+/g, ' ').slice(0, 220);
+
+// ---------- (a) commentary ----------
+
+function ballFacts(b) {
+  return {
+    over: `${b.over}.${b.ballInOver}`,
+    bowler: b.bowler,
+    batter: b.batter,
+    runsOffBat: b.runsBat,
+    extraType: b.extraType,
+    extraRuns: b.extras,
+    wicket: b.isWicket ? { how: b.wicketKind, out: b.playerOut } : null,
+    score: `${b.totalRuns}/${b.totalWickets}`,
+    target: b.target,
+  };
+}
+
+/** Deterministic commentary: always correct, used when AI is slow, down or ungrounded. */
+function templateCommentary(b) {
+  const at = `${b.over}.${b.ballInOver}`;
+  if (b.isWicket) {
+    const how = { bowled: 'clean bowled', caught: 'caught', lbw: 'trapped lbw', 'run out': 'run out', stumped: 'stumped' }[b.wicketKind];
+    return `${at} WICKET! ${b.playerOut} is ${how}, ${b.bowler} strikes. ${b.battingTeam} ${b.totalRuns}/${b.totalWickets}.`;
+  }
+  if (b.extraType === 'wd') return `${at} Wide from ${b.bowler}, one extra.`;
+  if (b.extraType === 'nb') return `${at} No ball from ${b.bowler}${b.runsBat ? `, ${b.batter} takes ${b.runsBat} off it` : ''}. Free hit next.`;
+  if (b.extraType === 'lb') return `${at} Leg bye, ${b.extras} run${b.extras === 1 ? '' : 's'}.`;
+  const lines = {
+    0: `${at} Dot ball. ${b.bowler} beats ${b.batter}.`,
+    1: `${at} ${b.batter} works it away for a single.`,
+    2: `${at} ${b.batter} pushes into the gap, they come back for 2.`,
+    3: `${at} Good running, 3 taken by ${b.batter}.`,
+    4: `${at} FOUR! ${b.batter} finds the boundary off ${b.bowler}.`,
+    6: `${at} SIX! ${b.batter} sends ${b.bowler} into the stands.`,
+  };
+  return lines[b.runsBat] || `${at} ${b.runsBat} run(s) to ${b.batter}.`;
+}
+
+/**
+ * Commentary for one ball. Never throws, never blocks the feed (the caller does not await it
+ * before publishing the ball).
+ * @param {object} ball
+ * @param {{ useAi: boolean, recent: string[] }} opts  useAi is false when nobody is watching
+ */
+async function commentary(ball, { useAi = true, recent = [] } = {}) {
+  const fallback = { text: templateCommentary(ball), source: 'auto' };
+  if (!useAi) return fallback;
+  const facts = ballFacts(ball);
+  const res = await complete(['nvidia', 'groq', 'gemini'], [
+    {
+      role: 'system',
+      content:
+        'You are a lively T20 cricket commentator. Write ONE line (max 22 words) about the delivery described in the JSON. ' +
+        'Use ONLY facts from the JSON. Do not mention any number that is not in the JSON. No hashtags, no emojis, no quotes. ' +
+        'Do not repeat phrasing from the recent lines.',
+    },
+    { role: 'user', content: `Delivery: ${JSON.stringify(facts)}\nRecent lines: ${JSON.stringify(recent.slice(-3))}` },
+  ], { maxTokens: 60, temperature: 0.8 });
+  if (!res) return fallback;
+  const text = clean(res.text);
+  // the over marker is prefixed by us, so the AI cannot get it wrong
+  const line = `${facts.over} ${text.replace(/^\d+\.\d+\s*/, '')}`;
+  if (!isGrounded(line, facts)) return fallback;
+  return { text: line, source: res.source };
+}
+
+// ---------- (b) Ask the match ----------
+
+/** Facts the AI is allowed to use, computed by our code from stored balls. */
+function matchFacts(meta, card) {
+  const innings = card.map((inn) => {
+    const topBat = [...inn.batters].sort((a, b) => b.runs - a.runs || a.balls - b.balls)[0];
+    const topBowl = [...inn.bowlers].sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0];
+    const lastOver = inn.overs[inn.overs.length - 1];
+    return {
+      innings: inn.innings,
+      battingTeam: inn.battingTeam,
+      score: `${inn.runs}/${inn.wickets}`,
+      runs: inn.runs,
+      wickets: inn.wickets,
+      overs: inn.oversText,
+      runRate: inn.runRate,
+      fours: inn.fours,
+      sixes: inn.sixes,
+      extras: inn.extras.total,
+      target: inn.target,
+      topScorer: topBat ? { name: topBat.name, runs: topBat.runs, balls: topBat.balls } : null,
+      bestBowler: topBowl ? { name: topBowl.name, wickets: topBowl.wickets, runs: topBowl.runs, overs: topBowl.oversText } : null,
+      lastOver: lastOver ? { over: lastOver.over + 1, runs: lastOver.runs, wickets: lastOver.wickets, bowler: lastOver.bowler } : null,
+      batters: inn.batters.map((x) => ({ name: x.name, runs: x.runs, balls: x.balls, fours: x.fours, sixes: x.sixes, out: x.out })),
+      bowlers: inn.bowlers.map((x) => ({ name: x.name, overs: x.oversText, runs: x.runs, wickets: x.wickets })),
+      fallOfWickets: inn.fallOfWickets,
+    };
+  });
+  return { match: meta.title, maxOvers: meta.max_overs, innings };
+}
+
+/** Deterministic answers for the common questions. Returns null when it cannot tell. */
+function ruleAnswer(question, facts) {
+  const q = question.toLowerCase();
+  const cur = facts.innings[facts.innings.length - 1];
+  if (!cur) return { answer: 'The match has not started yet, so there is no data to answer that.', used: [] };
+
+  const player = [...facts.innings.flatMap((i) => i.batters)].find((b) => q.includes(b.name.toLowerCase().split(' ').pop()));
+  if (player && /(run|score|how many|how much)/.test(q)) {
+    return { answer: `${player.name} has ${player.runs} runs off ${player.balls} balls (${player.fours} fours, ${player.sixes} sixes)${player.out ? `, out ${player.out}` : ''}.`, used: ['batters'] };
+  }
+  if (/top scorer|highest scorer|most runs|top bat/.test(q)) {
+    const all = facts.innings.flatMap((i) => i.batters.map((b) => ({ ...b, team: i.battingTeam })));
+    const best = all.sort((a, b) => b.runs - a.runs)[0];
+    return { answer: `${best.name} (${best.team}) is the top scorer with ${best.runs} off ${best.balls} balls.`, used: ['batters'] };
+  }
+  if (/wicket.?taker|best bowler|most wickets|top bowler/.test(q)) {
+    const all = facts.innings.flatMap((i) => i.bowlers);
+    const best = all.sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0];
+    return { answer: `${best.name} has the most wickets: ${best.wickets} for ${best.runs} in ${best.overs} overs.`, used: ['bowlers'] };
+  }
+  if (/run rate|rr\b/.test(q) && !/required/.test(q)) {
+    return { answer: `${cur.battingTeam} are scoring at ${cur.runRate} runs per over (${cur.score} in ${cur.overs} overs).`, used: ['runRate'] };
+  }
+  if (/six/.test(q)) return { answer: `${cur.battingTeam} have hit ${cur.sixes} sixes this innings.`, used: ['sixes'] };
+  if (/four|boundar/.test(q)) return { answer: `${cur.battingTeam} have hit ${cur.fours} fours and ${cur.sixes} sixes this innings.`, used: ['fours', 'sixes'] };
+  if (/extra/.test(q)) return { answer: `${cur.extras} extras conceded so far this innings.`, used: ['extras'] };
+  if (/target|need|required|chase/.test(q)) {
+    if (!cur.target) return { answer: `There is no target yet: ${cur.battingTeam} are batting first.`, used: [] };
+    return { answer: `${cur.battingTeam} are chasing ${cur.target} and have ${cur.runs} so far.`, used: ['target', 'runs'] };
+  }
+  if (/score|how many runs|status|what.*happening/.test(q)) {
+    return { answer: `${cur.battingTeam} are ${cur.score} after ${cur.overs} overs.`, used: ['score'] };
+  }
+  if (/last over/.test(q) && cur.lastOver) {
+    return { answer: `Over ${cur.lastOver.over} by ${cur.lastOver.bowler} went for ${cur.lastOver.runs} runs and ${cur.lastOver.wickets} wicket(s).`, used: ['lastOver'] };
+  }
+  return null;
+}
+
+const REFUSAL = "I can only answer from this match's recorded balls, and that isn't in the data.";
+
+/**
+ * Answers a fan's question from stored match data only.
+ * Strategy: let the LLM phrase an answer from our facts JSON, then verify every number.
+ * If the LLM is unavailable or adds a number we did not give it, use the rule-based answer.
+ */
+async function ask(question, facts) {
+  const rule = ruleAnswer(question, facts);
+  const res = await complete(['groq', 'gemini', 'nvidia'], [
+    {
+      role: 'system',
+      content:
+        'You answer cricket fans\' questions about ONE match using ONLY the JSON facts given. ' +
+        'Never invent or estimate numbers, players or events. Never do arithmetic that is not already in the facts. ' +
+        `If the facts do not contain the answer (e.g. predictions about the future, other matches, player history, weather), reply exactly: "${REFUSAL}" ` +
+        'Answer in at most 2 short sentences.',
+    },
+    { role: 'user', content: `Facts: ${JSON.stringify(facts)}\n\nQuestion: ${question}` },
+  ], { maxTokens: 120, temperature: 0.1 });
+
+  if (res) {
+    const text = clean(res.text);
+    if (text.includes(REFUSAL.slice(0, 30))) return { answer: rule ? rule.answer : REFUSAL, grounded: true, source: rule ? 'rules' : res.source, refused: !rule };
+    if (isGrounded(text, facts)) return { answer: text, grounded: true, source: res.source, refused: false };
+    console.warn('[ai] ask: discarded ungrounded answer');
+  }
+  if (rule) return { answer: rule.answer, grounded: true, source: 'rules', refused: false };
+  return { answer: REFUSAL, grounded: true, source: 'rules', refused: true };
+}
+
+// ---------- chat moderation ----------
+
+// A small local list catches the obvious cases instantly and works even when every AI is down.
+const BLOCKLIST = [
+  'fuck', 'shit', 'bitch', 'bastard', 'asshole', 'dick', 'cunt', 'slut', 'whore', 'retard',
+  'moron', 'kill yourself', 'kys', 'go die', 'madarchod', 'bhenchod', 'chutiya',
+  'gandu', 'randi', 'harami', 'lanja', 'dengey', 'modda',
+];
+const normalise = (t) =>
+  t.toLowerCase().replace(/[@4]/g, 'a').replace(/[1!|]/g, 'i').replace(/0/g, 'o').replace(/3/g, 'e').replace(/\$/g, 's').replace(/[^a-z\s]/g, '');
+
+function localModeration(text) {
+  const n = ` ${normalise(text)} `;
+  const squashed = n.replace(/\s+/g, '');
+  const hit = BLOCKLIST.find((w) => (w.includes(' ') ? n.includes(` ${w} `) || squashed.includes(w.replace(/ /g, '')) : new RegExp(`\\b${w}\\b`).test(n) || (w.length > 5 && squashed.includes(w))));
+  return hit ? { blocked: true, reason: 'abusive language', source: 'rules' } : null;
+}
+
+async function moderate(text) {
+  const local = localModeration(text);
+  if (local) return local;
+  const res = await complete(['groq', 'gemini', 'nvidia'], [
+    {
+      role: 'system',
+      content:
+        'You moderate a cricket fan chat. Reply with exactly one word: BLOCK if the message is abusive, hateful, harassing, sexual, threatening, ' +
+        'or contains slurs in any language (including Hindi, Telugu, Tamil written in English letters); otherwise ALLOW. ' +
+        'Banter about teams and players is ALLOW.',
+    },
+    { role: 'user', content: text },
+  ], { maxTokens: 3, temperature: 0 });
+  if (res && /^block/i.test(res.text)) return { blocked: true, reason: 'flagged by AI moderation', source: res.source };
+  return { blocked: false, source: res ? res.source : 'rules' };
+}
+
+// ---------- G2: innings summary ----------
+
+async function inningsSummary(meta, inn) {
+  const facts = matchFacts(meta, [inn]).innings[0];
+  const top = [...inn.batters].sort((a, b) => b.runs - a.runs)[0];
+  const bowl = [...inn.bowlers].sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0];
+  const bestOver = [...inn.overs].sort((a, b) => b.runs - a.runs)[0];
+  const fallback = {
+    headline: `${inn.battingTeam} finish on ${inn.runs}/${inn.wickets} in ${inn.oversText} overs`,
+    highlights: [
+      top ? `${top.name} top-scored with ${top.runs} off ${top.balls}` : 'No batter reached double figures',
+      bowl ? `${bowl.name} took ${bowl.wickets} for ${bowl.runs}` : 'No wickets fell',
+      bestOver ? `Biggest over: over ${bestOver.over + 1} went for ${bestOver.runs}` : `${inn.fours} fours and ${inn.sixes} sixes`,
+    ],
+  };
+  const res = await complete(['groq', 'gemini', 'nvidia'], [
+    {
+      role: 'system',
+      content:
+        'Summarise a cricket innings using ONLY the JSON facts. Return strict JSON: {"headline": string, "highlights": [string, string, string]}. ' +
+        'Exactly 3 highlights, each under 15 words. Do not use any number that is not in the facts.',
+    },
+    { role: 'user', content: JSON.stringify(facts) },
+  ], { maxTokens: 200, temperature: 0.4 });
+  if (res) {
+    try {
+      const parsed = JSON.parse(res.text.replace(/^```json|```$/g, '').trim());
+      if (parsed.headline && Array.isArray(parsed.highlights) && parsed.highlights.length === 3 && isGrounded(JSON.stringify(parsed), facts)) {
+        return { summary: parsed, source: res.source };
+      }
+    } catch {}
+  }
+  return { summary: fallback, source: 'auto' };
+}
+
+function status() {
+  const now = Date.now();
+  return Object.fromEntries(
+    Object.keys(config.ai.providers).map((n) => [n, {
+      configured: Boolean(config.ai.providers[n].key),
+      coolingDownForMs: Math.max(0, (cooldownUntil[n] || 0) - now),
+      calls: usage.calls[n] || 0,
+      failures: usage.failures[n] || 0,
+    }])
+  );
+}
+
+module.exports = {
+  commentary, templateCommentary, ask, ruleAnswer, matchFacts, moderate, localModeration,
+  inningsSummary, isGrounded, status, REFUSAL, oversString,
+};

@@ -1,0 +1,57 @@
+require('dotenv').config();
+
+function int(name, def) {
+  const v = parseInt(process.env[name], 10);
+  return Number.isFinite(v) ? v : def;
+}
+
+const config = {
+  env: process.env.NODE_ENV || 'development',
+  port: int('PORT', 4000),
+  databaseUrl: process.env.DATABASE_URL,
+  jwtSecret: process.env.JWT_SECRET,
+  jwtTtl: process.env.JWT_TTL || '7d',
+  corsOrigins: (process.env.CORS_ORIGINS || '*').split(',').map((s) => s.trim()),
+  admin: {
+    email: process.env.ADMIN_EMAIL,
+    password: process.env.ADMIN_PASSWORD,
+    name: process.env.ADMIN_NAME || 'Match Admin',
+  },
+  simulator: {
+    enabled: process.env.SIMULATOR_ENABLED !== 'false',
+    intervalMs: int('BALL_INTERVAL_MS', 2500), // brief: at least one ball every 3 s
+    maxOvers: int('MAX_OVERS', 10),
+    // pause the simulator when nobody is watching, so the database can scale to zero
+    idlePauseMs: int('IDLE_PAUSE_MS', 10 * 60 * 1000),
+    alwaysOn: process.env.SIMULATOR_ALWAYS_ON === 'true',
+    keepGames: int('KEEP_GAMES', 3), // older looped games are pruned to cap storage
+  },
+  chat: { limit: int('CHAT_LIMIT', 5), windowMs: int('CHAT_WINDOW_MS', 10000) },
+  ai: {
+    timeoutMs: int('AI_TIMEOUT_MS', 4000),
+    providers: {
+      nvidia: {
+        key: process.env.NVIDIA_API_KEY,
+        baseUrl: 'https://integrate.api.nvidia.com/v1',
+        model: process.env.NVIDIA_MODEL || 'meta/llama-3.1-8b-instruct',
+      },
+      groq: {
+        key: process.env.GROQ_API_KEY,
+        baseUrl: 'https://api.groq.com/openai/v1',
+        model: process.env.GROQ_MODEL || 'llama-3.1-8b-instant',
+      },
+      gemini: {
+        key: process.env.GEMINI_API_KEY,
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+        model: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+      },
+    },
+  },
+};
+
+if (!config.jwtSecret) {
+  if (config.env === 'production') throw new Error('JWT_SECRET must be set in production');
+  config.jwtSecret = 'dev-only-secret';
+}
+
+module.exports = config;
