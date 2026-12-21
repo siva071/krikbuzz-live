@@ -142,6 +142,10 @@ describe('predictions', () => {
     const me = lb.find((x) => x.name === 'predictor');
     expect(me).toBeTruthy();
     expect(me.points).toBe(10); // six singles = 6 runs = bucket 6-10
+
+    // the fan's own dashboard numbers
+    const mine = (await api().get('/api/matches/demo/predictions/me').set(auth)).body;
+    expect(mine.stats).toEqual(expect.objectContaining({ gamePoints: 10, gameRank: 1, totalPoints: 10, scored: 1, exact: 1, close: 0 }));
   });
 });
 

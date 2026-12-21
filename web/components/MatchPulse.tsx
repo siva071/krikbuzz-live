@@ -13,6 +13,7 @@ import Chat from './Chat';
 import AskMatch from './AskMatch';
 import CatchUp from './CatchUp';
 import AuthSheet from './AuthSheet';
+import MyPoints, { PointsChip, useMyStats } from './MyPoints';
 
 type View = 'match' | 'predict' | 'ranks' | 'chat';
 type SubTab = 'feed' | 'scorecard' | 'info';
@@ -27,6 +28,7 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
 
 export default function MatchPulse({ matchId = 'demo' }: { matchId?: string }) {
   const feed = useMatchFeed(matchId);
+  const myStats = useMyStats(matchId, feed.lastOver, feed.gameNo);
   const { user, logout, setSheetOpen } = useAuth();
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [view, setView] = useState<View>('match');
@@ -172,6 +174,10 @@ export default function MatchPulse({ matchId = 'demo' }: { matchId?: string }) {
             <span className={`conn ${status}`} role="status" aria-live="polite">
               <span className="dot" aria-hidden /> {STATUS_TEXT[status]}
             </span>
+            <PointsChip stats={myStats} onClick={() => {
+              if (window.matchMedia('(max-width: 760px)').matches) go('ranks');
+              else { setView('match'); setTimeout(() => document.getElementById('leaderboard')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0); }
+            }} />
             {user ? (
               <button className="btn-ghost-dark" onClick={logout} title={`Signed in as ${user.name}`}>Log out</button>
             ) : (
@@ -207,6 +213,13 @@ export default function MatchPulse({ matchId = 'demo' }: { matchId?: string }) {
 
         {view !== 'predict' && (
           <ScoreCard score={feed.score} balls={feed.balls} maxOvers={maxOvers} firstInnings={firstInnings} lastUpdate={feed.lastUpdate} stale={status === 'live' ? null : feed.stale} />
+        )}
+
+        {(view === 'match' || view === 'ranks') && !feed.catchUp && (
+          <MyPoints stats={myStats} onPredict={() => {
+            if (window.matchMedia('(max-width: 760px)').matches) go('predict');
+            else document.getElementById('predict')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }} />
         )}
 
         {view === 'match' && (

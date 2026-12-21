@@ -120,7 +120,11 @@ function buildRouter({ hub, sim }) {
   }));
 
   r.get('/matches/:id/predictions/me', auth.requireAuth, loadMatch, wrap(async (req, res) => {
-    res.json({ predictions: await repo.predictions.mine(req.match.id, req.match.game_no, req.user.id), window: req.sim ? req.sim.predictionWindow() : null });
+    const [predictions, stats] = await Promise.all([
+      repo.predictions.mine(req.match.id, req.match.game_no, req.user.id),
+      repo.predictions.stats(req.match.id, req.match.game_no, req.user.id),
+    ]);
+    res.json({ predictions, stats, window: req.sim ? req.sim.predictionWindow() : null });
   }));
 
   r.get('/matches/:id/leaderboard', loadMatch, wrap(async (req, res) => {

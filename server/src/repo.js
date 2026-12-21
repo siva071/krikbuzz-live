@@ -201,6 +201,40 @@ const predictions = {
     );
     return rows.map((r, i) => ({ rank: i + 1, userId: Number(r.user_id), name: r.name, points: r.points, predictions: r.predictions, exact: r.exact }));
   },
+  /** the fan's own numbers for the dashboard: this game (points + rank) and every game of this match */
+  async stats(matchId, gameNo, userId) {
+    const { rows } = await db.query(
+      `WITH board AS (
+         SELECT user_id, sum(points)::int AS points,
+                rank() OVER (ORDER BY sum(points) DESC)::int AS rank
+           FROM predictions
+          WHERE match_id = $1 AND game_no = $2 AND points IS NOT NULL
+          GROUP BY user_id
+       )
+       SELECT
+         (SELECT rank FROM board WHERE user_id = $3) AS game_rank,
+         (SELECT count(*)::int FROM board) AS players,
+         coalesce(sum(p.points) FILTER (WHERE p.game_no = $2), 0)::int AS g_pts,
+         coalesce(sum(p.points), 0)::int AS total_points,
+         count(*) FILTER (WHERE p.points IS NOT NULL)::int AS scored,
+         count(*) FILTER (WHERE p.points = 10)::int AS exact,
+         count(*) FILTER (WHERE p.points = 3)::int AS close,
+         count(DISTINCT p.game_no)::int AS games
+       FROM predictions p WHERE p.match_id = $1 AND p.user_id = $3`,
+      [matchId, gameNo, userId]
+    );
+    const r = rows[0];
+    return {
+      gamePoints: r.g_pts,
+      gameRank: r.game_rank ?? null,
+      players: r.players,
+      totalPoints: r.total_points,
+      scored: r.scored,
+      exact: r.exact,
+      close: r.close,
+      games: r.games,
+    };
+  },
   async mine(matchId, gameNo, userId) {
     const { rows } = await db.query(
       `SELECT innings, over_no, bucket, points, actual_runs FROM predictions
