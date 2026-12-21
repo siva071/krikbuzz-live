@@ -15,7 +15,7 @@ const config = require('./config');
 const { oversString } = require('./cricket');
 
 const cooldownUntil = {};
-const usage = { calls: {}, failures: {} };
+const usage = { calls: {}, failures: {}, lastError: {} };
 
 function available(name) {
   const p = config.ai.providers[name];
@@ -34,19 +34,31 @@ async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 
       body: JSON.stringify({ model: p.model, messages, max_tokens: maxTokens, temperature }),
       signal: ctrl.signal,
     });
-    if (res.status === 429 || res.status >= 500) {
-      const retry = Number(res.headers.get('retry-after'));
-      cooldownUntil[name] = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : 60000);
+    if (!res.ok) {
+      // keep a short, key-free reason so /api/health/details shows why a provider fails
+      const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200);
+      usage.lastError[name] = `${res.status} ${body}`;
+      if (res.status === 429 || res.status >= 500) {
+        const retry = Number(res.headers.get('retry-after'));
+        cooldownUntil[name] = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : 60000);
+      } else if (res.status === 401 || res.status === 403 || res.status === 404) {
+        // bad key or unknown model: retrying every ball would only burn quota; back off 5 min
+        cooldownUntil[name] = Date.now() + 5 * 60000;
+      }
       throw new Error(`${name} ${res.status}`);
     }
-    if (!res.ok) throw new Error(`${name} ${res.status}`);
     const json = await res.json();
     const text = json.choices?.[0]?.message?.content?.trim();
     if (!text) throw new Error(`${name} empty`);
     return text;
   } catch (e) {
     usage.failures[name] = (usage.failures[name] || 0) + 1;
-    if (e.name === 'AbortError') cooldownUntil[name] = Date.now() + 15000;
+    if (e.name === 'AbortError') {
+      usage.lastError[name] = `timeout after ${config.ai.timeoutMs}ms`;
+      cooldownUntil[name] = Date.now() + 15000;
+    } else if (!usage.lastError[name] || !/^\d{3} /.test(usage.lastError[name])) {
+      usage.lastError[name] = e.message.slice(0, 200);
+    }
     throw e;
   } finally {
     clearTimeout(timer);
@@ -175,8 +187,13 @@ function matchFacts(meta, card) {
 }
 
 /** Deterministic answers for the common questions. Returns null when it cannot tell. */
+// Questions about anything outside this one match's recorded balls. Checked before the
+// keyword rules, so "how many centuries in his career" is refused instead of matching "score".
+const OUT_OF_SCOPE = /\b(career|history|historical|previous|last (season|year|match|game)|next (season|year|match|game)|tomorrow|yesterday|will (win|happen|score)|who will|predict|forecast|weather|pitch report|ipl|world cup|ranking|salary|age|born|centur(y|ies)|average in|record in|biography|news)\b/;
+
 function ruleAnswer(question, facts) {
   const q = question.toLowerCase();
+  if (OUT_OF_SCOPE.test(q)) return { answer: REFUSAL, used: [], refused: true };
   const cur = facts.innings[facts.innings.length - 1];
   if (!cur) return { answer: 'The match has not started yet, so there is no data to answer that.', used: [] };
 
@@ -222,6 +239,8 @@ const REFUSAL = "I can only answer from this match's recorded balls, and that is
  */
 async function ask(question, facts) {
   const rule = ruleAnswer(question, facts);
+  // clearly out of scope: refuse without spending an AI call
+  if (rule && rule.refused) return { answer: REFUSAL, grounded: true, source: 'rules', refused: true };
   const res = await complete(['groq', 'gemini', 'nvidia'], [
     {
       role: 'system',
@@ -250,6 +269,8 @@ async function ask(question, facts) {
 const BLOCKLIST = [
   'fuck', 'shit', 'bitch', 'bastard', 'asshole', 'dick', 'cunt', 'slut', 'whore', 'retard',
   'moron', 'kill yourself', 'kys', 'go die', 'madarchod', 'bhenchod', 'chutiya',
+  // threats and harassment, so they are blocked even when every AI provider is down
+  'hurt you', 'kill you', 'find you', 'beat you', 'rape', 'worthless trash', 'piece of shit',
   'gandu', 'randi', 'harami', 'lanja', 'dengey', 'modda',
 ];
 const normalise = (t) =>
@@ -320,8 +341,10 @@ function status() {
     Object.keys(config.ai.providers).map((n) => [n, {
       configured: Boolean(config.ai.providers[n].key),
       coolingDownForMs: Math.max(0, (cooldownUntil[n] || 0) - now),
+      model: config.ai.providers[n].model,
       calls: usage.calls[n] || 0,
       failures: usage.failures[n] || 0,
+      lastError: usage.lastError[n] || null,
     }])
   );
 }

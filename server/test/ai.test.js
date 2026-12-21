@@ -37,10 +37,19 @@ describe('Ask the match', () => {
     expect(ai.isGrounded(res.answer, facts)).toBe(true);
   });
 
-  test('refuses questions the data cannot answer', async () => {
-    const res = await ai.ask('Who will win the next World Cup?', facts);
+  test.each([
+    'Who will win the next World Cup?',
+    'How many centuries has the opener scored in his career?',
+    'What was the score in the last match?',
+  ])('refuses what the data cannot answer: %s', async (q) => {
+    const res = await ai.ask(q, facts);
     expect(res.refused).toBe(true);
     expect(res.answer).toBe(ai.REFUSAL);
+  });
+
+  test('still answers in-scope questions that mention score', async () => {
+    const res = await ai.ask("What's the score?", facts);
+    expect(res.refused).toBe(false);
   });
 });
 
@@ -54,7 +63,7 @@ describe('commentary', () => {
 });
 
 describe('moderation', () => {
-  test.each(['you are a f*ck1ng idiot b1tch', 'go die', 'kill yourself'])('blocks %s', async (t) => {
+  test.each(['you are a f*ck1ng idiot b1tch', 'go die', 'kill yourself', 'I will find you and hurt you, you worthless trash'])('blocks %s', async (t) => {
     expect((await ai.moderate(t)).blocked).toBe(true);
   });
   test.each(['What a shot!', 'die-hard Deccan fan here', 'grand idea to bowl spin'])('allows %s', async (t) => {

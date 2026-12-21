@@ -1,0 +1,279 @@
+{
+  "info": {
+    "name": "Krikbuzz Live API",
+    "description": "Contract tests for every required endpoint. Each request asserts status, response shape and response time (< 1000 ms).\nSet the collection variable baseUrl (default: the live Render URL). Run the whole collection in order: signup stores the token used by later requests.\nFor the admin request, set adminEmail and adminPassword as collection variables in your own Postman (never commit them).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://krikbuzz-api.onrender.com" },
+    { "key": "token", "value": "" },
+    { "key": "adminToken", "value": "" },
+    { "key": "adminEmail", "value": "" },
+    { "key": "adminPassword", "value": "" },
+    { "key": "email", "value": "" },
+    { "key": "innings", "value": "1" },
+    { "key": "over", "value": "0" },
+    { "key": "midSeq", "value": "0" }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('responds in under 1000 ms', () => pm.expect(pm.response.responseTime).to.be.below(1000));",
+          "pm.test('error responses use { error: { code, message } }', () => { if (pm.response.code >= 400) { const b = pm.response.json(); pm.expect(b.error).to.have.property('code'); pm.expect(b.error).to.have.property('message'); } });"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/health" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 and {status: ok}', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.eql({ status: 'ok' }); });"
+      ] } }]
+    },
+    {
+      "name": "Auth: signup (fan)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/auth/signup",
+        "body": { "mode": "raw", "raw": "{\"email\":\"{{email}}\",\"password\":\"password1\",\"name\":\"Postman Fan\",\"role\":\"admin\"}" }
+      },
+      "event": [
+        { "listen": "prerequest", "script": { "exec": ["pm.collectionVariables.set('email', `postman${Date.now()}@test.com`);"] } },
+        { "listen": "test", "script": { "exec": [
+          "const b = pm.response.json();",
+          "pm.test('201 with token + user', () => { pm.response.to.have.status(201); pm.expect(b.token).to.be.a('string'); pm.expect(b.user).to.include.keys('id','email','name','role'); });",
+          "pm.test('role from body is ignored: always fan', () => pm.expect(b.user.role).to.eql('fan'));",
+          "pm.test('no password hash leaked', () => pm.expect(JSON.stringify(b)).to.not.include('password'));",
+          "pm.collectionVariables.set('token', b.token);"
+        ] } }
+      ]
+    },
+    {
+      "name": "Auth: duplicate signup -> 409",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/auth/signup",
+        "body": { "mode": "raw", "raw": "{\"email\":\"{{email}}\",\"password\":\"password1\",\"name\":\"Dup\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('409', () => pm.response.to.have.status(409));"] } }]
+    },
+    {
+      "name": "Auth: login",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/auth/login",
+        "body": { "mode": "raw", "raw": "{\"email\":\"{{email}}\",\"password\":\"password1\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 with token + user', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().token).to.be.a('string'); });"
+      ] } }]
+    },
+    {
+      "name": "Auth: wrong password -> 401",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/auth/login",
+        "body": { "mode": "raw", "raw": "{\"email\":\"{{email}}\",\"password\":\"wrong-password\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }]
+    },
+    {
+      "name": "Matches: list",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/matches" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "const b = pm.response.json();",
+        "pm.test('200, contains demo', () => { pm.response.to.have.status(200); pm.expect(b.matches.map(m => m.id)).to.include('demo'); });"
+      ] } }]
+    },
+    {
+      "name": "Match: detail + prediction window",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/matches/demo" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "const b = pm.response.json();",
+        "pm.test('200 with scorecard', () => { pm.response.to.have.status(200); pm.expect(b.scorecard).to.be.an('array'); });",
+        "pm.test('live score fields', () => { if (b.live) pm.expect(b.live).to.include.keys('runs','wickets','overs','runRate'); });",
+        "if (b.predictionWindow) { pm.collectionVariables.set('innings', b.predictionWindow.innings); pm.collectionVariables.set('over', b.predictionWindow.over); }"
+      ] } }]
+    },
+    {
+      "name": "Balls: since=0",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/matches/demo/balls?since=0" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "const balls = pm.response.json().balls;",
+        "pm.test('200 with balls array', () => { pm.response.to.have.status(200); pm.expect(balls).to.be.an('array'); });",
+        "pm.test('every ball has type ball and integer seq', () => balls.forEach(b => { pm.expect(b.type).to.eql('ball'); pm.expect(Number.isInteger(b.seq)).to.be.true; }));",
+        "pm.test('seq strictly increasing by 1', () => balls.forEach((b, i) => { if (i) pm.expect(b.seq).to.eql(balls[i-1].seq + 1); }));",
+        "if (balls.length > 2) pm.collectionVariables.set('midSeq', balls[Math.floor(balls.length/2)].seq);"
+      ] } }]
+    },
+    {
+      "name": "Balls: since=<mid> returns only later balls",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/matches/demo/balls?since={{midSeq}}" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "const balls = pm.response.json().balls; const mid = Number(pm.variables.get('midSeq'));",
+        "pm.test('first ball is since+1', () => pm.expect(balls[0].seq).to.eql(mid + 1));",
+        "pm.test('nothing at or before since', () => balls.forEach(b => pm.expect(b.seq).to.be.above(mid)));"
+      ] } }]
+    },
+    {
+      "name": "Balls: invalid since -> 400",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/matches/demo/balls?since=-5" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('400', () => pm.response.to.have.status(400));"] } }]
+    },
+    {
+      "name": "Catch-up capsule",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/matches/demo/catchup?since={{midSeq}}" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 with capsule', () => { pm.response.to.have.status(200); const c = pm.response.json().capsule; if (c) pm.expect(c).to.include.keys('balls','runs','wickets','scoreNow'); });"
+      ] } }]
+    },
+    {
+      "name": "Predictions: create",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/predictions",
+        "body": { "mode": "raw", "raw": "{\"innings\":{{innings}},\"over\":{{over}},\"bucket\":\"6-10\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('201 (or 409 locked if the over started in between)', () => pm.expect([201, 409]).to.include(pm.response.code));"
+      ] } }]
+    },
+    {
+      "name": "Predictions: duplicate -> 409",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/predictions",
+        "body": { "mode": "raw", "raw": "{\"innings\":{{innings}},\"over\":{{over}},\"bucket\":\"0-5\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('409', () => pm.response.to.have.status(409));"] } }]
+    },
+    {
+      "name": "Predictions: invalid bucket -> 400",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/predictions",
+        "body": { "mode": "raw", "raw": "{\"innings\":{{innings}},\"over\":{{over}},\"bucket\":\"7\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('400', () => pm.response.to.have.status(400));"] } }]
+    },
+    {
+      "name": "Predictions: no token -> 401",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/matches/demo/predictions",
+        "body": { "mode": "raw", "raw": "{\"innings\":1,\"over\":1,\"bucket\":\"0-5\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }]
+    },
+    {
+      "name": "Leaderboard",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/matches/demo/leaderboard" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 with leaderboard array', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().leaderboard).to.be.an('array'); });"
+      ] } }]
+    },
+    {
+      "name": "Chat: post message",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/chat",
+        "body": { "mode": "raw", "raw": "{\"text\":\"What a match!\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('201', () => pm.response.to.have.status(201));"] } }]
+    },
+    {
+      "name": "Chat: abuse -> 422",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/chat",
+        "body": { "mode": "raw", "raw": "{\"text\":\"you bastard\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('422', () => pm.response.to.have.status(422));"] } }]
+    },
+    {
+      "name": "Chat: rate limit (5 per 10 s) -> 429",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/chat",
+        "body": { "mode": "raw", "raw": "{\"text\":\"spam\"}" }
+      },
+      "event": [
+        { "listen": "prerequest", "script": { "exec": [
+          "// 3 more messages here + 2 earlier = 5 in the window, so this request is the 6th",
+          "const base = pm.variables.get('baseUrl'); const tk = pm.variables.get('token');",
+          "for (let i = 0; i < 3; i++) pm.sendRequest({ url: base + '/api/matches/demo/chat', method: 'POST', header: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tk }, body: { mode: 'raw', raw: JSON.stringify({ text: 'msg ' + i }) } }, () => {});"
+        ] } },
+        { "listen": "test", "script": { "exec": ["pm.test('429', () => pm.response.to.have.status(429));"] } }
+      ]
+    },
+    {
+      "name": "Ask: in-scope question",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/ask",
+        "body": { "mode": "raw", "raw": "{\"question\":\"Who is the top scorer?\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "const b = pm.response.json();",
+        "pm.test('200 with answer', () => { pm.response.to.have.status(200); pm.expect(b.answer).to.be.a('string').and.not.empty; });",
+        "pm.test('not refused', () => pm.expect(b.refused).to.eql(false));"
+      ] } }]
+    },
+    {
+      "name": "Ask: out-of-scope question is refused",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/ask",
+        "body": { "mode": "raw", "raw": "{\"question\":\"How many centuries has the opener scored in his career?\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('refused', () => pm.expect(pm.response.json().refused).to.eql(true));"] } }]
+    },
+    {
+      "name": "Simulate: fan -> 403",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/simulate",
+        "body": { "mode": "raw", "raw": "{\"action\":\"next\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('403', () => pm.response.to.have.status(403));"] } }]
+    },
+    {
+      "name": "Simulate: admin bowls a six (needs adminEmail/adminPassword variables)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": "{{baseUrl}}/api/matches/demo/simulate",
+        "body": { "mode": "raw", "raw": "{\"action\":\"next\",\"ball\":{\"runs\":6}}" }
+      },
+      "event": [
+        { "listen": "prerequest", "script": { "exec": [
+          "const e = pm.variables.get('adminEmail'), p = pm.variables.get('adminPassword');",
+          "if (e && p) pm.sendRequest({ url: pm.variables.get('baseUrl') + '/api/auth/login', method: 'POST', header: { 'Content-Type': 'application/json' }, body: { mode: 'raw', raw: JSON.stringify({ email: e, password: p }) } }, (err, res) => { if (!err) pm.collectionVariables.set('adminToken', res.json().token); });"
+        ] } },
+        { "listen": "test", "script": { "exec": [
+          "if (!pm.variables.get('adminEmail')) { pm.test('skipped: set adminEmail/adminPassword to run', () => {}); return; }",
+          "pm.test('200 and a six was bowled', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().ball.runsBat).to.eql(6); });"
+        ] } }
+      ]
+    }
+  ]
+}

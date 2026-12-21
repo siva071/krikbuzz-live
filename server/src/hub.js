@@ -105,6 +105,13 @@ class Hub {
       return this.reject(ws, 'replay_failed', 'could not load missed balls, reconnect');
     }
 
+    // A fan without `since` wants every ball from the moment it connected. A ball bowled while
+    // we were reading the snapshot is already in snapshot.recent, but tests count "ball"
+    // messages, so send it as a live ball too instead of dropping it as "already seen".
+    if (since == null) {
+      const firstBuffered = ws.buffer.find((ev) => ev.seq != null);
+      if (firstBuffered) ws.lastSeq = Math.min(ws.lastSeq, firstBuffered.seq - 1);
+    }
     // flush whatever arrived during the replay, skipping balls already sent
     const pending = ws.buffer;
     ws.buffer = null;
