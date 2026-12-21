@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
  * Realtime load test, modelled on the evaluators' test:
- *   N clients on the live link, every ball to every client within 1 s, plus reconnect replay.
+ *   N clients (default 60: the brief tests 50, we test 20% above it) on the live link, every ball to every client within 1 s, plus reconnect replay.
  *
- * Usage: node scripts/load-test.js [baseUrl] [clients] [seconds]
- *   node scripts/load-test.js http://localhost:4000 50 30
- *   node scripts/load-test.js https://krikbuzz-api.onrender.com 50 60
+ * Usage: node scripts/load-test.js [baseUrl] [clients=60] [seconds]
+ *   node scripts/load-test.js http://localhost:4000 60 30
+ *   node scripts/load-test.js https://krikbuzz-api.onrender.com 60 60
  *
  * Latency per (ball, client) = client receive time - server broadcast time (ball.serverTs),
  * corrected for clock difference measured with ping/pong. We report the MAX, not the average:
@@ -14,7 +14,7 @@
 const WebSocket = require('ws');
 
 const base = (process.argv[2] || 'http://localhost:4000').replace(/\/$/, '');
-const N = Number(process.argv[3] || 50);
+const N = Number(process.argv[3] || 60);
 const SECONDS = Number(process.argv[4] || 30);
 const wsBase = base.replace(/^http/, 'ws') + '/ws?matchId=demo';
 
