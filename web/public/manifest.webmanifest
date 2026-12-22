@@ -1,6 +1,8 @@
 {
   "name": "Krikbuzz Live · Match Pulse",
   "short_name": "Krikbuzz",
+  "id": "/",
+  "description": "Live cricket match centre with AI commentary, predictions and fan chat.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f5f3ee",

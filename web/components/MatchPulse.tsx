@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useMatchFeed } from '@/lib/useMatchFeed';
@@ -14,6 +14,7 @@ import AskMatch from './AskMatch';
 import CatchUp from './CatchUp';
 import AuthSheet from './AuthSheet';
 import MyPoints, { PointsChip, useMyStats } from './MyPoints';
+import { registerServiceWorker, useMatchAlerts, useNotificationsSupported } from '@/lib/alerts';
 
 type View = 'match' | 'predict' | 'ranks' | 'chat';
 type SubTab = 'feed' | 'scorecard' | 'info';
@@ -65,6 +66,15 @@ export default function MatchPulse({ matchId = 'demo' }: { matchId?: string }) {
   const announce = lastBall && (lastBall.isWicket || lastBall.runsBat >= 4)
     ? `${lastBall.isWicket ? 'Wicket' : lastBall.runsBat === 6 ? 'Six' : 'Four'}. ${lastBall.battingTeam} ${lastBall.totalRuns} for ${lastBall.totalWickets}.`
     : '';
+
+  const pickForAlert = useMemo(
+    () => (myStats ? { scored: myStats.scored, total: myStats.totalPoints, over: feed.lastOver ? feed.lastOver.over + 1 : null } : null),
+    [myStats, feed.lastOver]
+  );
+  const alerts = useMatchAlerts(lastBall ?? null, pickForAlert);
+  const alertsOk = useNotificationsSupported();
+  const [alertMsg, setAlertMsg] = useState<string | null>(null);
+  useEffect(() => { registerServiceWorker(); }, []);
 
   const go = (v: View) => {
     setView(v);
@@ -207,6 +217,20 @@ export default function MatchPulse({ matchId = 'demo' }: { matchId?: string }) {
             <div className="hero-right">
               <span className="eyebrow"><Today /> &nbsp;·&nbsp; IST</span>
               <span className="eyebrow tag-box">T{maxOvers} &nbsp;/&nbsp; Live center</span>
+              {alertsOk && (
+                <button
+                  className={`alert-toggle${alerts.enabled ? ' on' : ''}`}
+                  aria-pressed={alerts.enabled}
+                  onClick={async () => {
+                    const r = await alerts.toggle();
+                    setAlertMsg(r === 'on' ? 'Alerts on: wickets, sixes and your over results while this tab is in the background.' : r === 'denied' ? 'Notifications are blocked for this site in your browser settings.' : null);
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2Zm6-6V11a6 6 0 0 0-5-5.91V4a1 1 0 1 0-2 0v1.09A6 6 0 0 0 6 11v5l-2 2v1h16v-1l-2-2Z"/></svg>
+                  {alerts.enabled ? 'Alerts on' : 'Match alerts'}
+                </button>
+              )}
+              {alertMsg && <span className="tiny" role="status">{alertMsg}</span>}
             </div>
           </div>
         )}

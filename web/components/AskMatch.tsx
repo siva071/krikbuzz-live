@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { listenOnce, speak, useVoiceSupported, voiceErrorText } from '@/lib/voice';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { isAiSource, timeIST } from '@/lib/format';
@@ -16,8 +17,29 @@ export default function AskMatch({ matchId, score }: { matchId: string; score: L
   const [busy, setBusy] = useState(false);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const voiceOk = useVoiceSupported();
+  const [listening, setListening] = useState(false);
+  const stopRef = useRef<() => void>(() => {});
 
-  async function ask(question: string) {
+  async function askByVoice() {
+    if (!requireAuth()) return;
+    if (listening) { stopRef.current(); return; }
+    setErr(null);
+    setListening(true);
+    const { done, stop } = listenOnce();
+    stopRef.current = stop;
+    try {
+      const heard = await done;
+      setQ(heard);
+      await ask(heard, true);
+    } catch (e) {
+      setErr(voiceErrorText((e as Error).message));
+    } finally {
+      setListening(false);
+    }
+  }
+
+  async function ask(question: string, aloud = false) {
     if (!requireAuth()) return;
     const text = question.trim();
     if (!text) return;
@@ -27,6 +49,8 @@ export default function AskMatch({ matchId, score }: { matchId: string; score: L
       const r = await api<{ answer: string; refused: boolean; source: string; asOfSeq: number }>(`/matches/${matchId}/ask`, { method: 'POST', auth: true, body: { question: text } });
       setAnswers((a) => [{ q: text, ...r, at: Date.now(), scoreAt: score }, ...a].slice(0, 5));
       setQ('');
+      // asked by voice: answer by voice too
+      if (aloud) speak(r.answer);
     } catch (e) {
       setErr((e as ApiError).message);
     } finally {
@@ -72,7 +96,20 @@ export default function AskMatch({ matchId, score }: { matchId: string; score: L
       {err && <div className="alert err" role="alert">{err}</div>}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
         <label htmlFor="ask-input" className="sr-only">Ask a question about this match</label>
-        <input id="ask-input" className="input" placeholder="e.g. Who is the top scorer?" maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
+        <input id="ask-input" className="input" placeholder={listening ? 'Listening…' : 'e.g. Who is the top scorer?'} maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
+        {voiceOk && (
+          <button
+            type="button"
+            className={`mic-btn${listening ? ' on' : ''}`}
+            onClick={askByVoice}
+            disabled={busy}
+            aria-pressed={listening}
+            aria-label={listening ? 'Stop listening' : 'Ask by voice'}
+            title={listening ? 'Stop listening' : 'Ask by voice. The answer is read aloud.'}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
+          </button>
+        )}
         <button className="btn-dark" disabled={busy || !q.trim()}>{busy ? '…' : 'Ask'}</button>
       </form>
     </section>
