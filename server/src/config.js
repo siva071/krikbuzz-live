@@ -34,9 +34,10 @@ const config = {
       nvidia: {
         key: process.env.NVIDIA_API_KEY,
         baseUrl: 'https://integrate.api.nvidia.com/v1',
-        model: process.env.NVIDIA_MODEL || 'meta/llama-4-maverick-17b-128e-instruct',
+        model: process.env.NVIDIA_MODEL || 'nvidia/nemotron-3.5-bolt-e4b',
         // NVIDIA retires catalogue models; if the chosen one is gone we pick the first of these that the key can use
         candidates: [
+          'nvidia/nemotron-3.5-bolt-e4b', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'qwen/qwen4-35b-a3b', 'minimaxai/minimax-m3.1-flash',
           'meta/llama-4-maverick-17b-128e-instruct', 'google/gemma-4-31b-it', 'mistralai/mistral-small-3.2-24b-instruct',
           'meta/llama-3.3-70b-instruct', 'qwen/qwen3-next-80b-a3b-instruct', 'mistralai/mistral-large-3-675b-instruct-2512',
           'meta/llama-4-scout-17b-16e-instruct', 'mistralai/mistral-medium-3-instruct', 'google/gemma-3-27b-it',

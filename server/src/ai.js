@@ -55,19 +55,28 @@ function available(name, priority = 'high') {
 const resolving = {};
 const badModels = {};
 const probeLog = {};
+const emptyStreak = {};
 const catalogue = {}; // last model probes per provider, shown in /api/health/details
 async function probe(p, model, name) {
   const log = (probeLog[name] ||= []);
+  const started = Date.now();
   try {
     const res = await fetch(`${p.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${p.key}` },
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK' }], max_tokens: 5 }),
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Describe a cricket boundary in one short sentence.' }], max_tokens: 60, temperature: 0.7 }),
       signal: AbortSignal.timeout(15000),
     });
-    const why = res.ok ? '' : ' ' + (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 80);
-    log.push(`${model} ${res.status}${why}`);
-    return res.ok;
+    const ms = Date.now() - started;
+    if (!res.ok) {
+      log.push(`${model} ${res.status} ${(await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 80)}`);
+      return false;
+    }
+    // a usable commentary model must answer with text (not only hidden reasoning) inside the per-ball timeout
+    const text = (await res.json().catch(() => ({}))).choices?.[0]?.message?.content?.trim();
+    const ok = !!text && ms <= config.ai.timeoutMs;
+    log.push(`${model} 200 ${ms}ms ${text ? 'text' : 'empty'}${ok ? ' OK' : ''}`);
+    return ok;
   } catch (e) {
     log.push(`${model} ${e.name}`);
     return false;
@@ -164,14 +173,24 @@ async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 
     }
     const json = await res.json();
     const text = json.choices?.[0]?.message?.content?.trim();
-    if (!text) throw new Error(`${name} empty`);
+    if (!text) {
+      usage.lastError[name] = `empty reply from ${p.model}`;
+      emptyStreak[name] = (emptyStreak[name] || 0) + 1;
+      if (emptyStreak[name] >= 3 && p.candidates) {
+        (badModels[name] ||= new Set()).add(p.model);
+        emptyStreak[name] = 0;
+        resolveModel(name);
+      }
+      throw new Error(`${name} empty`);
+    }
+    emptyStreak[name] = 0;
     return text;
   } catch (e) {
     usage.failures[name] = (usage.failures[name] || 0) + 1;
     if (e.name === 'AbortError') {
       usage.lastError[name] = `timeout after ${config.ai.timeoutMs}ms`;
       cooldownUntil[name] = Date.now() + 15000;
-    } else if (!usage.lastError[name] || !/^\d{3} /.test(usage.lastError[name])) {
+    } else if (!/ (empty|\d{3})$/.test(e.message)) {
       usage.lastError[name] = e.message.slice(0, 200);
     }
     throw e;
