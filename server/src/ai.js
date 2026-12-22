@@ -54,17 +54,24 @@ function available(name, priority = 'high') {
 // tiny request and move to the first that really answers. Models that failed are never tried again.
 const resolving = {};
 const badModels = {};
-async function probe(p, model) {
+const probeLog = {}; // last model probes per provider, shown in /api/health/details
+async function probe(p, model, name) {
+  const log = (probeLog[name] ||= []);
   try {
     const res = await fetch(`${p.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${p.key}` },
       body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK' }], max_tokens: 5 }),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(15000),
     });
+    const why = res.ok ? '' : ' ' + (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 80);
+    log.push(`${model} ${res.status}${why}`);
     return res.ok;
-  } catch {
+  } catch (e) {
+    log.push(`${model} ${e.name}`);
     return false;
+  } finally {
+    if (log.length > 25) log.splice(0, log.length - 25);
   }
 }
 async function resolveModel(name) {
@@ -77,6 +84,7 @@ async function resolveModel(name) {
     try {
       const res = await fetch(`${p.baseUrl}/models`, { headers: { authorization: `Bearer ${p.key}` }, signal: AbortSignal.timeout(8000) });
       if (res.ok) listed = new Set(((await res.json()).data || []).map((m) => m.id));
+      (probeLog[name] ||= []).push(`catalogue ${res.status} ${listed ? listed.size + ' models' : ''}`);
     } catch { /* probe the candidates anyway */ }
     const order = [...p.candidates];
     if (listed) {
@@ -86,7 +94,7 @@ async function resolveModel(name) {
     }
     for (const m of order.slice(0, 20)) {
       if (bad.has(m)) continue;
-      if (await probe(p, m)) {
+      if (await probe(p, m, name)) {
         if (m !== p.model) console.log(`[ai] ${name}: using model ${m} (was ${p.model})`);
         p.model = m;
         delete cooldownUntil[name];
@@ -104,7 +112,7 @@ async function resolveModel(name) {
 async function verifyModels() {
   for (const [name, p] of Object.entries(config.ai.providers)) {
     if (!p.candidates || !p.key) continue;
-    if (await probe(p, p.model)) continue;
+    if (await probe(p, p.model, name)) continue;
     (badModels[name] ||= new Set()).add(p.model);
     await resolveModel(name);
   }
@@ -452,6 +460,7 @@ function status() {
       rpmLimit: config.ai.providers[n].rpm || null,
       usedLastDay: usedLastDay(n),
       rpdLimit: config.ai.providers[n].rpd || null,
+      ...(probeLog[n] ? { probes: probeLog[n] } : {}),
       usedLastMinute: usedLastMinute(n),
     }])
   );
