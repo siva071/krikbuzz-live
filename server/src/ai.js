@@ -45,7 +45,8 @@ function available(name, priority = 'high') {
   }
   const rpm = p.rpm;
   if (!rpm) return true;
-  const reserve = Math.max(2, Math.ceil(rpm * 0.4));
+  // part of each minute is kept for Ask and moderation; NVIDIA has no daily cap, so it can give commentary more
+  const reserve = Math.max(2, Math.ceil(rpm * (p.reserve ?? 0.4)));
   return usedLastMinute(name) < (priority === 'low' ? rpm - reserve : rpm);
 }
 

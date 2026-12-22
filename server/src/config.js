@@ -44,6 +44,7 @@ const config = {
           'nvidia/llama-3.3-nemotron-super-49b-v1.5', 'nvidia/llama-3.1-nemotron-nano-8b-v1', 'meta/llama-3.1-70b-instruct',
         ],
         rpm: int('NVIDIA_RPM', 40),
+        reserve: 0.15, // 6 of 40 per minute kept for Ask/moderation; a ball every 2.5 s needs 24
       },
       groq: {
         key: process.env.GROQ_API_KEY,
