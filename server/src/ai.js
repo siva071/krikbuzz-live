@@ -49,6 +49,47 @@ function available(name, priority = 'high') {
   return usedLastMinute(name) < (priority === 'low' ? rpm - reserve : rpm);
 }
 
+// Catalogue models get retired (NVIDIA answers 410 Gone or 404). Instead of failing every ball until someone
+// edits the env, ask the provider which models exist and move to the first usable candidate.
+const resolving = {};
+async function resolveModel(name) {
+  const p = config.ai.providers[name];
+  if (!p.candidates || !p.key) return false;
+  if (resolving[name]) return resolving[name];
+  resolving[name] = (async () => {
+    try {
+      const res = await fetch(`${p.baseUrl}/models`, { headers: { authorization: `Bearer ${p.key}` } });
+      if (!res.ok) return false;
+      const ids = new Set(((await res.json()).data || []).map((m) => m.id));
+      const pick = p.candidates.find((c) => ids.has(c) && c !== p.model)
+        || [...ids].find((id) => /instruct|-it$/i.test(id) && !/vision|vl|embed|guard|reward|coder/i.test(id) && id !== p.model);
+      if (!pick) return false;
+      console.log(`[ai] ${name}: model ${p.model} unavailable, switching to ${pick}`);
+      p.model = pick;
+      delete cooldownUntil[name];
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setTimeout(() => { delete resolving[name]; }, 60000);
+    }
+  })();
+  return resolving[name];
+}
+
+/** at startup: if the configured model is not in the provider's catalogue, switch before the first ball */
+async function verifyModels() {
+  for (const [name, p] of Object.entries(config.ai.providers)) {
+    if (!p.candidates || !p.key) continue;
+    try {
+      const res = await fetch(`${p.baseUrl}/models`, { headers: { authorization: `Bearer ${p.key}` } });
+      if (!res.ok) continue;
+      const ids = new Set(((await res.json()).data || []).map((m) => m.id));
+      if (!ids.has(p.model)) await resolveModel(name);
+    } catch { /* offline at boot: the 404/410 path still recovers */ }
+  }
+}
+
 async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 } = {}) {
   const p = config.ai.providers[name];
   const ctrl = new AbortController();
@@ -78,9 +119,10 @@ async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 
       } else if (res.status === 429 || res.status >= 500) {
         const retry = Number(res.headers.get('retry-after'));
         cooldownUntil[name] = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : 60000);
-      } else if (res.status === 401 || res.status === 403 || res.status === 404) {
+      } else if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410) {
         // bad key or unknown model: retrying every ball would only burn quota; back off 5 min
         cooldownUntil[name] = Date.now() + 5 * 60000;
+        if (res.status === 404 || res.status === 410) resolveModel(name);
       }
       throw new Error(`${name} ${res.status}`);
     }
@@ -393,6 +435,8 @@ function status() {
 }
 
 module.exports = {
+  resolveModel,
+  verifyModels,
   commentary, templateCommentary, ask, ruleAnswer, matchFacts, moderate, localModeration,
   inningsSummary, isGrounded, status, REFUSAL, oversString,
 };

@@ -34,7 +34,13 @@ const config = {
       nvidia: {
         key: process.env.NVIDIA_API_KEY,
         baseUrl: 'https://integrate.api.nvidia.com/v1',
-        model: process.env.NVIDIA_MODEL || 'meta/llama-3.1-8b-instruct',
+        model: process.env.NVIDIA_MODEL || 'meta/llama-3.3-70b-instruct',
+        // NVIDIA retires catalogue models; if the chosen one is gone we pick the first of these that the key can use
+        candidates: [
+          'meta/llama-3.3-70b-instruct', 'meta/llama-3.2-3b-instruct', 'meta/llama-3.1-70b-instruct',
+          'mistralai/mistral-small-24b-instruct', 'google/gemma-3-12b-it', 'google/gemma-2-9b-it',
+          'qwen/qwen2.5-7b-instruct', 'microsoft/phi-4-mini-instruct', 'meta/llama-4-scout-17b-16e-instruct',
+        ],
         rpm: int('NVIDIA_RPM', 40),
       },
       groq: {

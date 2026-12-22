@@ -116,4 +116,26 @@ describe('AI request budget', () => {
     delete process.env.GROQ_RPM;
     delete process.env.GROQ_RPD;
   });
+
+  test('a retired model (410) is replaced by an available candidate', async () => {
+    jest.resetModules();
+    process.env.NVIDIA_API_KEY = 'test-key';
+    process.env.NVIDIA_MODEL = 'meta/old-model';
+    const seen = [];
+    global.fetch = jest.fn(async (url, opts) => {
+      if (url.endsWith('/models')) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'google/gemma-3-12b-it' }, { id: 'meta/llama-3.2-3b-instruct' }] }) };
+      const model = JSON.parse(opts.body).model;
+      seen.push(model);
+      if (model === 'meta/old-model') return { ok: false, status: 410, text: async () => 'Gone: end of life', headers: { get: () => null } };
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '0.1 Dot ball from A to B.' } }] }), headers: { get: () => null } };
+    });
+    const fresh = require('../src/ai');
+    const ball = { over: 0, ballInOver: 1, bowler: 'A', batter: 'B', runsBat: 0, extras: 0, extraType: null, isWicket: false, totalRuns: 0, totalWickets: 0, battingTeam: 'X' };
+    expect((await fresh.commentary(ball, { useAi: true })).source).not.toBe('nvidia');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fresh.status().nvidia.model).toBe('meta/llama-3.2-3b-instruct');
+    expect((await fresh.commentary(ball, { useAi: true })).source).toBe('nvidia');
+    delete process.env.NVIDIA_API_KEY;
+    delete process.env.NVIDIA_MODEL;
+  });
 });

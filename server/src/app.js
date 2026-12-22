@@ -22,6 +22,7 @@ async function createServer({ simulator = config.simulator.enabled, intervalMs, 
   await db.migrate();
   await repo.matches.ensureDemo(config.simulator.maxOvers);
   await auth.seedAdmin();
+  require('./ai').verifyModels(); // background, never blocks boot
 
   let sim = null;
   const hub = new Hub({
