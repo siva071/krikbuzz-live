@@ -123,17 +123,19 @@ describe('AI request budget', () => {
     process.env.NVIDIA_MODEL = 'meta/old-model';
     const seen = [];
     global.fetch = jest.fn(async (url, opts) => {
-      if (url.endsWith('/models')) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'google/gemma-3-12b-it' }, { id: 'meta/llama-3.2-3b-instruct' }] }) };
+      if (url.endsWith('/models')) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'google/gemma-4-31b-it' }, { id: 'meta/llama-3.3-70b-instruct' }] }) };
       const model = JSON.parse(opts.body).model;
       seen.push(model);
+      // listed but not callable for this account, like NVIDIA's 404 "Function not found"
+      if (model === 'google/gemma-4-31b-it') return { ok: false, status: 404, text: async () => 'Not found for account', headers: { get: () => null } };
       if (model === 'meta/old-model') return { ok: false, status: 410, text: async () => 'Gone: end of life', headers: { get: () => null } };
       return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '0.1 Dot ball from A to B.' } }] }), headers: { get: () => null } };
     });
     const fresh = require('../src/ai');
     const ball = { over: 0, ballInOver: 1, bowler: 'A', batter: 'B', runsBat: 0, extras: 0, extraType: null, isWicket: false, totalRuns: 0, totalWickets: 0, battingTeam: 'X' };
     expect((await fresh.commentary(ball, { useAi: true })).source).not.toBe('nvidia');
-    await new Promise((r) => setTimeout(r, 10));
-    expect(fresh.status().nvidia.model).toBe('meta/llama-3.2-3b-instruct');
+    await fresh.resolveModel('nvidia');
+    expect(fresh.status().nvidia.model).toBe('meta/llama-3.3-70b-instruct');
     expect((await fresh.commentary(ball, { useAi: true })).source).toBe('nvidia');
     delete process.env.NVIDIA_API_KEY;
     delete process.env.NVIDIA_MODEL;

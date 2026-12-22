@@ -34,12 +34,13 @@ const config = {
       nvidia: {
         key: process.env.NVIDIA_API_KEY,
         baseUrl: 'https://integrate.api.nvidia.com/v1',
-        model: process.env.NVIDIA_MODEL || 'meta/llama-3.3-70b-instruct',
+        model: process.env.NVIDIA_MODEL || 'meta/llama-4-maverick-17b-128e-instruct',
         // NVIDIA retires catalogue models; if the chosen one is gone we pick the first of these that the key can use
         candidates: [
-          'meta/llama-3.3-70b-instruct', 'meta/llama-3.2-3b-instruct', 'meta/llama-3.1-70b-instruct',
-          'mistralai/mistral-small-24b-instruct', 'google/gemma-3-12b-it', 'google/gemma-2-9b-it',
-          'qwen/qwen2.5-7b-instruct', 'microsoft/phi-4-mini-instruct', 'meta/llama-4-scout-17b-16e-instruct',
+          'meta/llama-4-maverick-17b-128e-instruct', 'google/gemma-4-31b-it', 'mistralai/mistral-small-3.2-24b-instruct',
+          'meta/llama-3.3-70b-instruct', 'qwen/qwen3-next-80b-a3b-instruct', 'mistralai/mistral-large-3-675b-instruct-2512',
+          'meta/llama-4-scout-17b-16e-instruct', 'mistralai/mistral-medium-3-instruct', 'google/gemma-3-27b-it',
+          'nvidia/llama-3.3-nemotron-super-49b-v1.5', 'nvidia/llama-3.1-nemotron-nano-8b-v1', 'meta/llama-3.1-70b-instruct',
         ],
         rpm: int('NVIDIA_RPM', 40),
       },
