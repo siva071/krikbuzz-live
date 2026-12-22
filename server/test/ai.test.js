@@ -47,6 +47,19 @@ describe('Ask the match', () => {
     expect(res.answer).toBe(ai.REFUSAL);
   });
 
+  test('best economy and the chase are answered from computed facts', async () => {
+    const eco = await ai.ask('Which bowler has the best economy?', facts);
+    expect(eco.refused).toBe(false);
+    expect(eco.answer).toMatch(/best economy/);
+    expect(ai.isGrounded(eco.answer, facts)).toBe(true);
+    const chase = facts.innings.find((i) => i.target);
+    if (chase) {
+      expect(chase.runsNeeded).toBe(Math.max(0, chase.target - chase.runs));
+      const need = await ai.ask('How many runs are needed to win?', facts);
+      expect(ai.isGrounded(need.answer, facts)).toBe(true);
+    }
+  });
+
   test('still answers in-scope questions that mention score', async () => {
     const res = await ai.ask("What's the score?", facts);
     expect(res.refused).toBe(false);

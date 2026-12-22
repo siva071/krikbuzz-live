@@ -324,6 +324,12 @@ function matchFacts(meta, card) {
       sixes: inn.sixes,
       extras: inn.extras.total,
       target: inn.target,
+      // chase maths done here, by code, so neither the AI nor the rules ever do arithmetic
+      ...(inn.target && meta.max_overs ? (() => {
+        const ballsLeft = Math.max(0, meta.max_overs * 6 - inn.legalBalls);
+        const runsNeeded = Math.max(0, inn.target - inn.runs);
+        return { runsNeeded, ballsLeft, requiredRate: ballsLeft ? Number(((runsNeeded * 6) / ballsLeft).toFixed(2)) : null };
+      })() : {}),
       topScorer: topBat ? { name: topBat.name, runs: topBat.runs, balls: topBat.balls } : null,
       bestBowler: topBowl ? { name: topBowl.name, wickets: topBowl.wickets, runs: topBowl.runs, overs: topBowl.oversText } : null,
       lastOver: lastOver ? { over: lastOver.over + 1, runs: lastOver.runs, wickets: lastOver.wickets, bowler: lastOver.bowler } : null,
@@ -360,6 +366,13 @@ function ruleAnswer(question, facts) {
     const best = all.sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0];
     return { answer: `${best.name} has the most wickets: ${best.wickets} for ${best.runs} in ${best.overs} overs.`, used: ['bowlers'] };
   }
+  if (/econom/.test(q)) {
+    // at least one full over bowled, so a single dot ball does not win "best economy"
+    const all = facts.innings.flatMap((i) => i.bowlers).filter((b) => parseFloat(b.overs) >= 1);
+    if (!all.length) return { answer: 'No bowler has completed an over yet.', used: [] };
+    const best = all.sort((a, b) => a.economy - b.economy)[0];
+    return { answer: `${best.name} has the best economy: ${best.economy} (${best.runs} runs in ${best.overs} overs).`, used: ['bowlers'] };
+  }
   if (/run rate|rr\b/.test(q) && !/required/.test(q)) {
     return { answer: `${cur.battingTeam} are scoring at ${cur.runRate} runs per over (${cur.score} in ${cur.overs} overs).`, used: ['runRate'] };
   }
@@ -368,7 +381,8 @@ function ruleAnswer(question, facts) {
   if (/extra/.test(q)) return { answer: `${cur.extras} extras conceded so far this innings.`, used: ['extras'] };
   if (/target|need|required|chase/.test(q)) {
     if (!cur.target) return { answer: `There is no target yet: ${cur.battingTeam} are batting first.`, used: [] };
-    return { answer: `${cur.battingTeam} are chasing ${cur.target} and have ${cur.runs} so far.`, used: ['target', 'runs'] };
+    if (cur.runsNeeded === 0) return { answer: `${cur.battingTeam} have reached the target of ${cur.target}.`, used: ['target'] };
+    return { answer: `${cur.battingTeam} need ${cur.runsNeeded} runs from ${cur.ballsLeft} balls to reach ${cur.target} (required rate ${cur.requiredRate}).`, used: ['runsNeeded', 'ballsLeft', 'target'] };
   }
   if (/score|how many runs|status|what.*happening/.test(q)) {
     return { answer: `${cur.battingTeam} are ${cur.score} after ${cur.overs} overs.`, used: ['score'] };
