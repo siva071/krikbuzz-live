@@ -54,7 +54,8 @@ function available(name, priority = 'high') {
 // tiny request and move to the first that really answers. Models that failed are never tried again.
 const resolving = {};
 const badModels = {};
-const probeLog = {}; // last model probes per provider, shown in /api/health/details
+const probeLog = {};
+const catalogue = {}; // last model probes per provider, shown in /api/health/details
 async function probe(p, model, name) {
   const log = (probeLog[name] ||= []);
   try {
@@ -71,7 +72,7 @@ async function probe(p, model, name) {
     log.push(`${model} ${e.name}`);
     return false;
   } finally {
-    if (log.length > 25) log.splice(0, log.length - 25);
+    if (log.length > 50) log.splice(0, log.length - 50);
   }
 }
 async function resolveModel(name) {
@@ -84,15 +85,19 @@ async function resolveModel(name) {
     try {
       const res = await fetch(`${p.baseUrl}/models`, { headers: { authorization: `Bearer ${p.key}` }, signal: AbortSignal.timeout(8000) });
       if (res.ok) listed = new Set(((await res.json()).data || []).map((m) => m.id));
+      catalogue[name] = listed ? [...listed] : null;
       (probeLog[name] ||= []).push(`catalogue ${res.status} ${listed ? listed.size + ' models' : ''}`);
     } catch { /* probe the candidates anyway */ }
     const order = [...p.candidates];
     if (listed) {
-      // listed candidates first, then any other listed chat model as a last resort
+      // listed candidates first, then any other listed chat model: plain instruct models before reasoning ones
       order.sort((a, b) => Number(listed.has(b)) - Number(listed.has(a)));
-      for (const id of listed) if (/instruct|-it$/i.test(id) && !/vision|vl|embed|guard|reward|coder|safety/i.test(id) && !order.includes(id)) order.push(id);
+      const chat = [...listed].filter((id) => !/embed|guard|reward|safety|parse|rerank|retriev|clip|vl\b|-vl-|vision|omni|whisper|tts|asr|coder|ocr|detect/i.test(id) && !order.includes(id));
+      const thinking = (id) => /reason|think|r1|qwq|magistral/i.test(id);
+      chat.sort((a, b) => Number(thinking(a)) - Number(thinking(b)) || Number(/instruct|-it\b|chat/i.test(b)) - Number(/instruct|-it\b|chat/i.test(a)));
+      order.push(...chat);
     }
-    for (const m of order.slice(0, 20)) {
+    for (const m of order.slice(0, 45)) {
       if (bad.has(m)) continue;
       if (await probe(p, m, name)) {
         if (m !== p.model) console.log(`[ai] ${name}: using model ${m} (was ${p.model})`);
@@ -461,6 +466,7 @@ function status() {
       usedLastDay: usedLastDay(n),
       rpdLimit: config.ai.providers[n].rpd || null,
       ...(probeLog[n] ? { probes: probeLog[n] } : {}),
+      ...(catalogue[n] ? { catalogue: catalogue[n] } : {}),
       usedLastMinute: usedLastMinute(n),
     }])
   );
