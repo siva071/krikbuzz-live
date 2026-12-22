@@ -57,26 +57,37 @@ const badModels = {};
 const probeLog = {};
 const emptyStreak = {};
 const catalogue = {}; // last model probes per provider, shown in /api/health/details
+// Many current catalogue models think before they answer; with a 60-token budget the visible reply comes back
+// empty. Ask them not to think (chat_template_kwargs), and fall back to a plain request if a model rejects that.
+const NO_THINK = { chat_template_kwargs: { enable_thinking: false, thinking: false } };
+async function probeOnce(p, model, extra) {
+  const started = Date.now();
+  const res = await fetch(`${p.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${p.key}` },
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Describe a cricket boundary in one short sentence.' }], max_tokens: 60, temperature: 0.7, ...extra }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const ms = Date.now() - started;
+  if (!res.ok) return { status: res.status, ms, why: (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 70) };
+  const text = (await res.json().catch(() => ({}))).choices?.[0]?.message?.content?.trim();
+  return { status: 200, ms, text };
+}
 async function probe(p, model, name) {
   const log = (probeLog[name] ||= []);
-  const started = Date.now();
   try {
-    const res = await fetch(`${p.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${p.key}` },
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Describe a cricket boundary in one short sentence.' }], max_tokens: 60, temperature: 0.7 }),
-      signal: AbortSignal.timeout(15000),
-    });
-    const ms = Date.now() - started;
-    if (!res.ok) {
-      log.push(`${model} ${res.status} ${(await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 80)}`);
-      return false;
+    for (const extra of [NO_THINK, {}]) {
+      const r = await probeOnce(p, model, extra);
+      const ok = r.status === 200 && !!r.text && r.ms <= config.ai.timeoutMs;
+      log.push(`${model}${extra === NO_THINK ? ' (no-think)' : ''} ${r.status} ${r.ms}ms ${r.status === 200 ? (r.text ? 'text' : 'empty') : r.why}${ok ? ' OK' : ''}`);
+      if (ok) {
+        p.modelExtra = extra;
+        return true;
+      }
+      // gone / unknown / not allowed for this account: the other variant will not help
+      if ([401, 403, 404, 410].includes(r.status)) return false;
     }
-    // a usable commentary model must answer with text (not only hidden reasoning) inside the per-ball timeout
-    const text = (await res.json().catch(() => ({}))).choices?.[0]?.message?.content?.trim();
-    const ok = !!text && ms <= config.ai.timeoutMs;
-    log.push(`${model} 200 ${ms}ms ${text ? 'text' : 'empty'}${ok ? ' OK' : ''}`);
-    return ok;
+    return false;
   } catch (e) {
     log.push(`${model} ${e.name}`);
     return false;
@@ -84,6 +95,7 @@ async function probe(p, model, name) {
     if (log.length > 50) log.splice(0, log.length - 50);
   }
 }
+
 async function resolveModel(name) {
   const p = config.ai.providers[name];
   if (!p.candidates || !p.key) return false;
@@ -148,6 +160,7 @@ async function callProvider(name, messages, { maxTokens = 80, temperature = 0.7 
         max_tokens: p.reasoning ? Math.max(maxTokens * 6, 400) : maxTokens,
         temperature,
         ...(p.extra || {}),
+        ...(p.modelExtra || {}),
       }),
       signal: ctrl.signal,
     });
