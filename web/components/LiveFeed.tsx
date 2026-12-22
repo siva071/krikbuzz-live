@@ -16,7 +16,10 @@ interface Props {
 export default function LiveFeed({ balls, status, error, onRetry, limit = 30 }: Props) {
   const [mode, setMode] = useState<'all' | 'highlights'>('all');
   const shown = useMemo(() => {
-    const list = mode === 'all' ? balls : balls.filter(isHighlight);
+    // the demo match loops: only show the game being played now, not the end of the last one
+    const game = balls[balls.length - 1]?.gameNo;
+    const current = game == null ? balls : balls.filter((b) => b.gameNo === game);
+    const list = mode === 'all' ? current : current.filter(isHighlight);
     return list.slice(-limit).reverse();
   }, [balls, mode, limit]);
   const newest = balls[balls.length - 1]?.seq;
