@@ -1,5 +1,7 @@
 # Krikbuzz Live
 
+[![CI](https://github.com/siva071/krikbuzz-live/actions/workflows/ci.yml/badge.svg)](https://github.com/siva071/krikbuzz-live/actions/workflows/ci.yml)
+
 A live cricket match centre with AI. Fans watch a simulated T20 match ball by ball, call the runs in the next over, chat with other fans and ask questions about the match. AI writes commentary for every ball and answers questions only from the stored match data.
 
 - **Live app:** https://krikbuzz-live-ecru.vercel.app
@@ -101,6 +103,10 @@ npm test                     # 43 unit + contract tests (needs a Postgres in DAT
 npm run load-test -- <url>   # 60 WebSocket clients, checks order, gaps and latency
 npm run e2e -- <url> <adminEmail> <adminPassword>   # 14 end-to-end checks
 ```
+
+## Continuous integration
+
+Every push runs `.github/workflows/ci.yml`: the 43 backend tests against a real Postgres 16, and type check, lint and a production build of the web app.
 
 ## Deployment
 
