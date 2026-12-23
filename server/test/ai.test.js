@@ -153,4 +153,20 @@ describe('AI request budget', () => {
     delete process.env.NVIDIA_API_KEY;
     delete process.env.NVIDIA_MODEL;
   });
+
+  test('commentary that describes the wrong event is rejected', () => {
+    const two = { runsBat: 2, isWicket: false, extraType: null };
+    expect(ai.matchesOutcome('Lobo lands it outside off, Iyer drives it confidently to the boundary.', two)).toBe(false);
+    expect(ai.matchesOutcome('Iyer pushes into the gap and they come back for two.', two)).toBe(true);
+    const dot = { runsBat: 0, isWicket: false, extraType: null };
+    expect(ai.matchesOutcome('Bowled him! What a delivery.', dot)).toBe(false);
+    expect(ai.matchesOutcome('Good length outside off, Iyer leaves it alone.', dot)).toBe(true);
+    const four = { runsBat: 4, isWicket: false, extraType: null };
+    expect(ai.matchesOutcome('Iyer pushes it for a quiet single.', four)).toBe(false);
+    expect(ai.matchesOutcome('Crunched through cover for FOUR!', four)).toBe(true);
+    const w = { runsBat: 0, isWicket: true, extraType: null, wicketKind: 'caught' };
+    expect(ai.matchesOutcome('Edged and caught behind, Iyer has to go.', w)).toBe(true);
+    // same sentence as the previous ball
+    expect(ai.matchesOutcome('Iyer pushes into the gap and they come back for two.', two, ['8.1 Iyer pushes into the gap and they come back for two.'])).toBe(false);
+  });
 });

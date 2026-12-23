@@ -242,9 +242,41 @@ const clean = (t) => t.replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s+/g, ' ').sl
 
 // ---------- (a) commentary ----------
 
+/** Plain-words outcome of a delivery, so the model describes what happened instead of guessing. */
+function outcomeOf(b) {
+  if (b.isWicket) return `wicket (${b.wicketKind})`;
+  if (b.extraType === 'wd') return 'wide';
+  if (b.extraType === 'nb') return b.runsBat ? `no ball, ${b.runsBat} off the bat` : 'no ball';
+  if (b.extraType === 'lb' || b.extraType === 'b') return b.extraType === 'lb' ? 'leg bye' : 'bye';
+  return { 0: 'dot ball, no run', 1: 'single', 2: 'two runs, not a boundary', 3: 'three runs, not a boundary', 4: 'FOUR, boundary along the ground', 5: 'five runs', 6: 'SIX, over the boundary' }[b.runsBat] || `${b.runsBat} runs`;
+}
+
+/**
+ * The grounding check catches wrong numbers; this catches wrong events, e.g. "drives it to the boundary" for a 2,
+ * or a wicket line for a dot ball. Any mismatch falls back to the template line, which is always correct.
+ */
+function matchesOutcome(text, b, recent = []) {
+  const t = text.toLowerCase();
+  const boundary = /\b(four|boundary|fence|rope|ropes|maximum|six)\b/.test(t);
+  const sixWords = /\b(six|maximum|into the stands|over the ropes?)\b/.test(t);
+  const wicketWords = /\b(wicket|out|bowled|caught|lbw|stumped|dismiss(ed|es)?|run out|gone|departs|walks back)\b/.test(t);
+  if (boundary && b.runsBat !== 4 && b.runsBat !== 6) return false;
+  if (sixWords && b.runsBat !== 6) return false;
+  if (b.runsBat === 4 && !/\b(four|boundary|fence|rope)\b/.test(t)) return false;
+  if (b.runsBat === 6 && !/\b(six|maximum|stands|rope|ropes|boundary)\b/.test(t)) return false;
+  if (wicketWords && !b.isWicket) return false;
+  if (b.isWicket && !wicketWords) return false;
+  if (!b.isWicket && !b.extraType && b.runsBat === 0 && /\b(single|couple|two|three|runs? (to|for))\b/.test(t)) return false;
+  // the same sentence twice in a row reads like a bug
+  const body = t.replace(/^\d+\.\d+\s*/, '');
+  if (recent.some((r) => String(r).toLowerCase().replace(/^\d+\.\d+\s*/, '') === body)) return false;
+  return true;
+}
+
 function ballFacts(b) {
   return {
     over: `${b.over}.${b.ballInOver}`,
+    outcome: outcomeOf(b),
     bowler: b.bowler,
     batter: b.batter,
     runsOffBat: b.runsBat,
@@ -292,6 +324,7 @@ async function commentary(ball, { useAi = true, recent = [] } = {}) {
       role: 'system',
       content:
         'You are a lively T20 cricket commentator. Write ONE line (max 22 words) about the delivery described in the JSON. ' +
+        'Describe exactly the "outcome" field: never call it a boundary unless it is a FOUR or SIX, never mention a wicket unless there is one. ' +
         'Use ONLY facts from the JSON. Do not mention any number that is not in the JSON. No hashtags, no emojis, no quotes. ' +
         'Do not repeat phrasing from the recent lines.',
     },
@@ -302,6 +335,7 @@ async function commentary(ball, { useAi = true, recent = [] } = {}) {
   // the over marker is prefixed by us, so the AI cannot get it wrong
   const line = `${facts.over} ${text.replace(/^\d+\.\d+\s*/, '')}`;
   if (!isGrounded(line, facts)) return fallback;
+  if (!matchesOutcome(text, ball, recent)) return fallback;
   return { text: line, source: res.source };
 }
 
@@ -520,6 +554,7 @@ function status() {
 }
 
 module.exports = {
+  matchesOutcome,
   resolveModel,
   verifyModels,
   commentary, templateCommentary, ask, ruleAnswer, matchFacts, moderate, localModeration,
