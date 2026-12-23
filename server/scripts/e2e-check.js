@@ -54,8 +54,8 @@ async function api(path, { method = 'GET', token, body } = {}) {
     const m = JSON.parse(d);
     if (m.type === 'ball') { seen.balls.push(m); seen.ballAt.set(m.seq, Date.now()); }
     if (m.type === 'commentary') {
-      if (!seen.ballAt.has(m.seq) && m.seq > start) seen.lateCommentary++; // commentary before its ball = bug
-      seen.commentary.set(m.seq, m);
+      if (!seen.ballAt.has(m.ballSeq) && m.ballSeq > start) seen.lateCommentary++; // commentary before its ball = bug
+      seen.commentary.set(m.ballSeq, m);
     }
     if (m.type === 'chat') seen.chat.push(m);
     if (m.type === 'innings_summary') seen.summaries.push(m);

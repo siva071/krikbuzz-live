@@ -206,7 +206,7 @@ class Simulator {
 
   async saveCommentary(ball, c) {
     await repo.balls.setCommentary(this.matchId, ball.seq, c.text, c.source);
-    this.hub && this.hub.publish(this.matchId, { type: 'commentary', matchId: this.matchId, seq: ball.seq, text: c.text, source: c.source });
+    this.hub && this.hub.publish(this.matchId, { type: 'commentary', matchId: this.matchId, ballSeq: ball.seq, text: c.text, source: c.source });
   }
 
   /** Which over fans may still predict on. Locks as soon as the over's first delivery is bowled. */

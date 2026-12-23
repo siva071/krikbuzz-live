@@ -208,7 +208,9 @@ export function useMatchFeed(matchId = 'demo') {
           break;
         }
         case 'commentary': {
-          const { seq, text, source } = m as unknown as { seq: number; text: string; source: string };
+          // only ball messages carry `seq`, so the seq stream stays strictly increasing; commentary points at its ball
+          const { ballSeq, seq: legacySeq, text, source } = m as unknown as { ballSeq?: number; seq?: number; text: string; source: string };
+          const seq = ballSeq ?? legacySeq;
           setBalls((prev) => prev.map((b) => (b.seq === seq ? { ...b, commentary: text, commentarySource: source } : b)));
           break;
         }

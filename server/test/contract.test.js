@@ -96,6 +96,13 @@ describe('live feed and replay', () => {
     const doneIdx = msgs.findIndex((m) => m.type === 'replay_done');
     expect(doneIdx).toBeGreaterThan(0);
     msgs.slice(1, doneIdx).forEach((m) => expect(m.replay).toBe(true));
+    // contract: only "type":"ball" messages carry seq, so the seq stream a client sees is strictly increasing
+    const withSeq = msgs.filter((m) => m.seq !== undefined);
+    withSeq.forEach((m, i) => {
+      expect(m.type).toBe('ball');
+      expect(Number.isInteger(m.seq)).toBe(true);
+      if (i) expect(m.seq).toBeGreaterThan(withSeq[i - 1].seq);
+    });
   });
 
   test('unknown match is rejected', async () => {
