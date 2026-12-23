@@ -12,10 +12,10 @@ A live cricket match centre with AI. Fans watch a simulated T20 match ball by ba
 
 | Role  | Email | Password |
 |-------|-------|----------|
-| Admin | `<set in submission form>` | `<set in submission form>` |
+| Admin | Given in the submission form | Given in the submission form |
 | Fan   | Sign up from the app with any email (takes 5 seconds) | |
 
-The admin account is created at startup from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, so no password is stored in this repository. Only the admin can call `POST /api/matches/:id/simulate`.
+The admin email and password are shared privately in the submission form, not here, because this repository is public. The admin account is created at startup from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, so no password is stored in the code either. Only the admin can call `POST /api/matches/:id/simulate`.
 
 ## Feature status
 
