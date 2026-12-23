@@ -211,12 +211,7 @@ class Simulator {
 
   /** Which over fans may still predict on. Locks as soon as the over's first delivery is bowled. */
   predictionWindow() {
-    const s = this.state;
-    if (!s || s.result) return null;
-    const currentOver = Math.floor(s.legalBalls / 6);
-    const nextOpen = s.overHasStarted ? currentOver + 1 : currentOver;
-    if (nextOpen >= s.maxOvers) return null;
-    return { innings: s.innings, over: nextOpen, gameNo: s.gameNo, maxOver: Math.min(nextOpen + 1, s.maxOvers - 1) };
+    return cricket.predictionWindow(this.state);
   }
 
   info() {

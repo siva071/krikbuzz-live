@@ -162,6 +162,26 @@ const users = {
 };
 
 const predictions = {
+  /**
+   * Multi-instance path: the open-over check and the INSERT run in one transaction that
+   * holds a share lock on the match row. Bowling a ball updates that row, so it waits for us
+   * (or we wait for it): an over can never start between our check and our insert.
+   */
+  async createIfOpen({ matchId, userId, innings, over, bucket, windowOf }) {
+    return db.tx(async (c) => {
+      const { rows } = await c.query('SELECT state FROM matches WHERE id = $1 FOR SHARE', [matchId]);
+      const w = windowOf(rows[0] && rows[0].state);
+      if (!w) return { locked: true, window: null };
+      if (innings !== w.innings || over < w.over || over > w.maxOver) return { locked: true, window: w };
+      const ins = await c.query(
+        `INSERT INTO predictions (match_id, game_no, user_id, innings, over_no, bucket)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, innings, over_no, bucket, created_at`,
+        [matchId, w.gameNo, userId, innings, over, bucket]
+      );
+      return { created: ins.rows[0], window: w };
+    });
+  },
   async create({ matchId, gameNo, userId, innings, over, bucket }) {
     const { rows } = await db.query(
       `INSERT INTO predictions (match_id, game_no, user_id, innings, over_no, bucket)

@@ -9,6 +9,8 @@ const config = {
   env: process.env.NODE_ENV || 'development',
   port: int('PORT', 4000),
   databaseUrl: process.env.DATABASE_URL,
+  // set to run several API instances behind a load balancer (see cluster.js and docker-compose.yml)
+  redisUrl: process.env.REDIS_URL || '',
   jwtSecret: process.env.JWT_SECRET,
   jwtTtl: process.env.JWT_TTL || '7d',
   corsOrigins: (process.env.CORS_ORIGINS || '*').split(',').map((s) => s.trim()),
@@ -75,4 +77,5 @@ if (!config.jwtSecret) {
   config.jwtSecret = 'dev-only-secret';
 }
 
+// set to run several API instances behind a load balancer (see cluster.js and docker-compose.yml)
 module.exports = config;

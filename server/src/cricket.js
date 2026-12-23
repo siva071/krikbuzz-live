@@ -369,7 +369,17 @@ function pointsFor(predicted, runs) {
   return d === 0 ? 10 : d === 1 ? 3 : 0;
 }
 
+/** Which over fans may predict right now, from the saved game state. Pure, so any instance can compute it. */
+function predictionWindow(s) {
+  if (!s || !s.gameNo || s.result) return null;
+  const currentOver = Math.floor(s.legalBalls / 6);
+  const nextOpen = s.overHasStarted ? currentOver + 1 : currentOver;
+  if (nextOpen >= s.maxOvers) return null;
+  return { innings: s.innings, over: nextOpen, gameNo: s.gameNo, maxOver: Math.min(nextOpen + 1, s.maxOvers - 1) };
+}
+
 module.exports = {
+  predictionWindow,
   TEAMS, TEAM_NAMES, BUCKETS, rng, newGame, nextDelivery, scoreboard, liveScore,
   catchUp, bucketFor, pointsFor, oversString, runRate,
 };

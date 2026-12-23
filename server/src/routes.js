@@ -9,7 +9,53 @@ const { SlidingWindow } = require('./ratelimit');
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-function buildRouter({ hub, sim }) {
+/**
+ * Admin control of the simulator. Runs on whichever instance holds the simulator: called by the
+ * route directly, or by the cluster when a follower instance forwards the request.
+ */
+async function runSimulate(sim, matchId, { action = 'next', ball, intervalMs } = {}) {
+  switch (action) {
+    case 'next': {
+      let forced;
+      try {
+        forced = ball ? { ...ball } : undefined;
+        if (forced) cricket.nextDelivery(sim.state, Math.random, forced); // validate only
+      } catch (e) {
+        throw new HttpError(400, 'invalid_ball', e.message);
+      }
+      const b = await sim.bowl(forced);
+      return { ok: true, ball: b };
+    }
+    case 'pause':
+      sim.paused = true;
+      await repo.matches.setStatus(matchId, 'paused');
+      break;
+    case 'resume':
+      sim.paused = false;
+      await repo.matches.setStatus(matchId, 'live');
+      break;
+    case 'speed':
+      if (!Number.isInteger(intervalMs) || intervalMs < 500 || intervalMs > 3000) {
+        throw new HttpError(400, 'invalid_interval', 'intervalMs must be 500 to 3000 (the brief needs a ball at least every 3 s)');
+      }
+      sim.intervalMs = intervalMs;
+      break;
+    default:
+      throw new HttpError(400, 'invalid_action', 'action must be next, pause, resume or speed');
+  }
+  return { ok: true, simulator: sim.info() };
+}
+
+function buildRouter({ hub, sim, live = null }) {
+  // `live` hides whether the simulator runs here or on another instance (see app.js / cluster.js)
+  live = live || {
+    windowFor: (m) => (sim && sim.matchId === m.id ? sim.predictionWindow() : null),
+    touch: (id) => sim && sim.matchId === id && sim.touch(),
+    isLocal: (id) => Boolean(sim && sim.matchId === id && sim.running),
+    hasSimulator: (id) => Boolean(sim && sim.matchId === id),
+    remoteSimulate: null,
+    clusterInfo: () => null,
+  };
   const r = express.Router();
   const chatLimiter = new SlidingWindow(config.chat.limit, config.chat.windowMs);
   const askLimiter = new SlidingWindow(10, 60000);
@@ -23,7 +69,7 @@ function buildRouter({ hub, sim }) {
     if (!m) throw new HttpError(404, 'match_not_found', `Match ${req.params.id} not found`);
     req.match = m;
     req.sim = simFor(m.id);
-    if (req.sim) req.sim.touch();
+    live.touch(m.id);
     next();
   });
 
@@ -33,7 +79,7 @@ function buildRouter({ hub, sim }) {
   r.get('/health', (_req, res) => res.json({ status: 'ok' }));
 
   r.get('/health/details', wrap(async (_req, res) => {
-    res.json({ status: 'ok', viewers: hub.viewers(), hub: hub.stats, simulator: sim && sim.info(), ai: ai.status() });
+    res.json({ status: 'ok', viewers: hub.viewers(), hub: hub.stats, simulator: sim && sim.info(), cluster: live.clusterInfo(), ai: ai.status() });
   }));
 
   // ---------- auth ----------
@@ -51,7 +97,7 @@ function buildRouter({ hub, sim }) {
 
   // ---------- matches ----------
   r.get('/matches', wrap(async (_req, res) => {
-    if (sim) sim.touch();
+    if (sim) live.touch(sim.matchId);
     const rows = await repo.matches.list();
     res.json({
       matches: rows.map((m) => ({
@@ -68,7 +114,7 @@ function buildRouter({ hub, sim }) {
       match: { id: m.id, title: m.title, teams: [m.team_a, m.team_b], status: m.status, maxOvers: m.max_overs, gameNo: m.game_no, lastSeq: Number(m.last_seq) },
       scorecard: cricket.scoreboard(balls),
       live: balls.length ? cricket.liveScore(balls[balls.length - 1], m.max_overs) : null,
-      predictionWindow: req.sim ? req.sim.predictionWindow() : null,
+      predictionWindow: live.windowFor(m),
       summaries: await repo.summaries.forGame(m.id, m.game_no),
     });
   }));
@@ -100,7 +146,26 @@ function buildRouter({ hub, sim }) {
     const { innings, over, bucket } = req.body || {};
     if (!cricket.BUCKETS.includes(bucket)) throw new HttpError(400, 'invalid_bucket', 'bucket must be "0-5", "6-10" or "11+"');
     if (!Number.isInteger(innings) || !Number.isInteger(over)) throw new HttpError(400, 'invalid_over', 'innings and over must be integers');
-    if (!req.sim) throw new HttpError(409, 'not_live', 'Predictions are only open on a live match');
+    if (!live.hasSimulator(req.match.id)) throw new HttpError(409, 'not_live', 'Predictions are only open on a live match');
+
+    const locked = (w) => {
+      if (!w) return new HttpError(409, 'prediction_locked', 'No over is open for predictions right now');
+      return new HttpError(409, 'prediction_locked', `Over ${over} of innings ${innings} is not open. Open over: ${w.over} of innings ${w.innings}`, { open: { innings: w.innings, over: w.over } });
+    };
+
+    if (!live.isLocal(req.match.id)) {
+      // the simulator runs on another instance: the database transaction makes check + insert atomic
+      let out;
+      try {
+        out = await repo.predictions.createIfOpen({ matchId: req.match.id, userId: req.user.id, innings, over, bucket, windowOf: cricket.predictionWindow });
+      } catch (e) {
+        if (e.code === '23505') throw new HttpError(409, 'already_predicted', 'You already predicted this over');
+        throw e;
+      }
+      if (out.locked) throw locked(out.window);
+      const c = out.created;
+      return res.status(201).json({ prediction: { id: Number(c.id), innings: c.innings, over: c.over_no, bucket: c.bucket } });
+    }
 
     // check-and-insert runs exclusively with the simulator: the over cannot start in between
     const created = await req.sim.exclusive(async () => {
@@ -124,7 +189,7 @@ function buildRouter({ hub, sim }) {
       repo.predictions.mine(req.match.id, req.match.game_no, req.user.id),
       repo.predictions.stats(req.match.id, req.match.game_no, req.user.id),
     ]);
-    res.json({ predictions, stats, window: req.sim ? req.sim.predictionWindow() : null });
+    res.json({ predictions, stats, window: live.windowFor(req.match) });
   }));
 
   r.get('/matches/:id/leaderboard', loadMatch, wrap(async (req, res) => {
@@ -169,41 +234,17 @@ function buildRouter({ hub, sim }) {
 
   // ---------- admin ----------
   r.post('/matches/:id/simulate', auth.requireAuth, auth.requireRole('admin'), loadMatch, wrap(async (req, res) => {
-    if (!req.sim) throw new HttpError(409, 'no_simulator', 'This match has no simulator');
-    const { action = 'next', ball, intervalMs } = req.body || {};
-    switch (action) {
-      case 'next': {
-        let forced;
-        try {
-          forced = ball ? { ...ball } : undefined;
-          if (forced) cricket.nextDelivery(req.sim.state, Math.random, forced); // validate only
-        } catch (e) {
-          throw new HttpError(400, 'invalid_ball', e.message);
-        }
-        const b = await req.sim.bowl(forced);
-        return res.json({ ok: true, ball: b });
-      }
-      case 'pause':
-        req.sim.paused = true;
-        await repo.matches.setStatus(req.match.id, 'paused');
-        break;
-      case 'resume':
-        req.sim.paused = false;
-        await repo.matches.setStatus(req.match.id, 'live');
-        break;
-      case 'speed':
-        if (!Number.isInteger(intervalMs) || intervalMs < 500 || intervalMs > 3000) {
-          throw new HttpError(400, 'invalid_interval', 'intervalMs must be 500 to 3000 (the brief needs a ball at least every 3 s)');
-        }
-        req.sim.intervalMs = intervalMs;
-        break;
-      default:
-        throw new HttpError(400, 'invalid_action', 'action must be next, pause, resume or speed');
+    if (!live.hasSimulator(req.match.id)) throw new HttpError(409, 'no_simulator', 'This match has no simulator');
+    if (live.isLocal(req.match.id)) return res.json(await runSimulate(req.sim, req.match.id, req.body || {}));
+    // another instance is the leader: forward and relay its answer
+    try {
+      return res.json(await live.remoteSimulate(req.match.id, req.body || {}));
+    } catch (e) {
+      throw new HttpError(e.status || 503, e.code || 'leader_unavailable', e.message);
     }
-    res.json({ ok: true, simulator: req.sim.info() });
   }));
 
   return r;
 }
 
-module.exports = { buildRouter };
+module.exports = { buildRouter, runSimulate };

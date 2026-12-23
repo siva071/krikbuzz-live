@@ -46,6 +46,27 @@ flowchart LR
 - If the client sees a gap in `seq` (or no message for 12 s), it calls `GET /balls?since=` to fill it.
 - If more than a couple of balls were missed, the UI shows a **catch-up capsule** (runs, wickets, boundaries, key moments) built by `GET /catchup?since=`.
 
+## Running several instances
+
+```mermaid
+flowchart LR
+  F1[Fans] --> LB[nginx]
+  F2[Fans] --> LB
+  LB --> A1[api1<br/>simulator leader]
+  LB --> A2[api2<br/>follower]
+  A1 -- "PUBLISH ball/chat/commentary" --> R[(Redis)]
+  A2 -- "PUBLISH chat" --> R
+  R -- "every event" --> A1
+  R -- "every event" --> A2
+  A2 -- "admin simulate, fan arrived (forwarded)" --> R
+  A1 & A2 --> DB[(Postgres)]
+```
+
+- **Fan-out:** an instance never writes straight to its sockets; it publishes to Redis and delivers what Redis sends back, so all instances see the same events in the same order.
+- **One writer:** `SET kb:leader:demo <instance> NX PX 10000`, renewed every 3 s with a compare-and-expire script. Only the holder runs the simulator. If it stops renewing, another instance gets the lock and calls the same `start()` that resumes from the saved state.
+- **Predictions on a follower:** one transaction does `SELECT state ... FOR SHARE` on the match row, checks the open over and inserts. Bowling updates that row, so the two can never interleave.
+- **Idle pause:** each instance writes its socket count to Redis; the leader pauses only when the total is zero.
+
 ## Data model
 
 ```mermaid
@@ -132,7 +153,7 @@ The schema is in `server/src/migrations/001_init.sql` and runs automatically on 
 | **Automatic model selection** | NVIDIA retires catalogue models; the server probes for one that returns text within 4 s | first ball after a retirement uses a template |
 | **Simulator pauses when nobody watches** | saves Neon compute hours and AI quota | first viewer after a pause waits for the next ball (2.5 s) |
 | **Old games pruned** (keep last 3) | stays inside Neon's free storage | history of older looped games is gone |
-| **No Redis, one instance** | Render free plan, one region; one Node process handled 60 sockets with a 209 ms worst-case spread | no horizontal scale. To scale: Redis pub/sub between instances, one instance elected as the simulator writer, others only fan out |
+| **Redis for more than one instance, off by default** | the live deploy is one instance (Render free plan; one process handled 60 sockets with a 209 ms worst-case spread). With `REDIS_URL` set: events go through Redis pub/sub, one instance wins a Redis lock and is the only simulator writer, followers forward admin commands to it, and predictions on a follower use a DB transaction that share-locks the match row | failover takes up to the 10 s lock lifetime, during which no ball is bowled; nothing is lost because the new leader resumes from the state saved with the last ball |
 | **Neon and Render both in Singapore** | DB round trip stays under 5 ms; server time per request is under 25 ms | Indian users see about 60 ms network time |
 
 ## Measured numbers

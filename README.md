@@ -31,7 +31,7 @@ The admin email and password are shared privately in the submission form, not he
 | M6 | AI commentary for every ball without blocking the feed; grounded "Ask the match" | Done | `ai.js` |
 | M7 | Product quality: catch-up capsule, offline banner, mobile layout, your-points strip | Done | `web/components` |
 | G | Innings summary (AI, grounded) | Done | `simulator.js` → `innings_summary` event |
-| G | Redis with 2 instances | Not done (single instance; see trade-offs) | |
+| G | Redis with 2 instances | Done: Redis pub/sub fan-out, one simulator leader by Redis lock with automatic failover. Demo with `docker compose up` (2 API instances + nginx). The live deploy runs one instance (Render free plan) | `server/src/cluster.js`, `docker-compose.yml` |
 | B | PWA: installable, app shell works offline (service worker) | Done | `web/public/sw.js`, `manifest.webmanifest` |
 | B | Voice ask: tap the mic, speak the question, the answer is read aloud | Done (Chrome, Edge, Safari) | `web/lib/voice.ts`, `AskMatch.tsx` |
 | B | Match alerts: wicket, six and your over result as notifications while the tab is in the background | Done as browser notifications (opt-in). Server-sent Web Push to a closed browser is not done | `web/lib/alerts.ts` |
@@ -95,18 +95,27 @@ See `server/.env.example`. The main ones:
 | `IDLE_PAUSE_MS` | pause the simulator when nobody is watching |
 | `CORS_ORIGINS` | allowed web origins |
 
+## Two instances (Redis)
+
+```bash
+docker compose up --build        # Postgres, Redis, api1 (:4101), api2 (:4102), nginx load balancer (:8080)
+node server/scripts/cluster-check.js http://localhost:4101 http://localhost:4102 admin@demo.local admin-password-123
+```
+
+Set `REDIS_URL` and every instance publishes events through Redis and delivers them to its own sockets, so a fan can be on any instance. One instance holds a Redis lock and runs the simulator; if it dies, another takes over within about 10 seconds and resumes from the last saved ball. The check script verifies all of this, including killing the leader (pass its pid as the last argument).
+
 ## Tests
 
 ```bash
 cd server
-npm test                     # 43 unit + contract tests (needs a Postgres in DATABASE_URL)
+npm test                     # unit, contract and (with TEST_REDIS_URL) two-instance tests; needs Postgres
 npm run load-test -- <url>   # 60 WebSocket clients, checks order, gaps and latency
 npm run e2e -- <url> <adminEmail> <adminPassword>   # 14 end-to-end checks
 ```
 
 ## Continuous integration
 
-Every push runs `.github/workflows/ci.yml`: the 43 backend tests against a real Postgres 16, and type check, lint and a production build of the web app.
+Every push runs `.github/workflows/ci.yml`: the backend tests against a real Postgres 16 and Redis 7 (including the two-instance tests), and type check, lint and a production build of the web app.
 
 ## Deployment
 
