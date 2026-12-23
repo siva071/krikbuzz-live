@@ -267,6 +267,9 @@ function matchesOutcome(text, b, recent = []) {
   if (wicketWords && !b.isWicket) return false;
   if (b.isWicket && !wicketWords) return false;
   if (!b.isWicket && !b.extraType && b.runsBat === 0 && /\b(single|couple|two|three|runs? (to|for))\b/.test(t)) return false;
+  // a dot-ball line for a ball that scored ("Menon delivers a dot ball" for a single)
+  const scored = b.runsBat > 0 || (b.extras || 0) > 0;
+  if (scored && /\b(dot|no run|unchanged|stays|remains)\b/.test(t)) return false;
   // the same sentence twice in a row reads like a bug
   const body = t.replace(/^\d+\.\d+\s*/, '');
   if (recent.some((r) => String(r).toLowerCase().replace(/^\d+\.\d+\s*/, '') === body)) return false;

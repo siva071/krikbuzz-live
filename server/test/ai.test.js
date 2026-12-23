@@ -161,6 +161,9 @@ describe('AI request budget', () => {
     const dot = { runsBat: 0, isWicket: false, extraType: null };
     expect(ai.matchesOutcome('Bowled him! What a delivery.', dot)).toBe(false);
     expect(ai.matchesOutcome('Good length outside off, Iyer leaves it alone.', dot)).toBe(true);
+    const one = { runsBat: 1, isWicket: false, extraType: null };
+    expect(ai.matchesOutcome('Menon delivers a dot ball to Fernandes, keeping the score at 28/0.', one)).toBe(false);
+    expect(ai.matchesOutcome('Fernandes nudges it to square leg for a single.', one)).toBe(true);
     const four = { runsBat: 4, isWicket: false, extraType: null };
     expect(ai.matchesOutcome('Iyer pushes it for a quiet single.', four)).toBe(false);
     expect(ai.matchesOutcome('Crunched through cover for FOUR!', four)).toBe(true);
