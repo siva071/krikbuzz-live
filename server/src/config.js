@@ -19,6 +19,14 @@ const config = {
     password: process.env.ADMIN_PASSWORD,
     name: process.env.ADMIN_NAME || 'Match Admin',
   },
+  // A second admin whose login is published in the README so reviewers can test the
+  // admin-only simulate endpoint. It can only restart the demo match. Set REVIEWER_ADMIN=false to turn it off.
+  reviewerAdmin: {
+    enabled: process.env.REVIEWER_ADMIN !== 'false',
+    email: process.env.REVIEWER_ADMIN_EMAIL || 'reviewer@krikbuzz.app',
+    password: process.env.REVIEWER_ADMIN_PASSWORD || 'krikbuzz-review-2026',
+    name: 'Reviewer (admin)',
+  },
   simulator: {
     enabled: process.env.SIMULATOR_ENABLED !== 'false',
     intervalMs: int('BALL_INTERVAL_MS', 2500), // brief: at least one ball every 3 s

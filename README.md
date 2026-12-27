@@ -14,10 +14,10 @@ A live cricket match centre with AI. Fans watch a simulated T20 match ball by ba
 
 | Role  | Email | Password |
 |-------|-------|----------|
-| Admin | Given in the submission form | Given in the submission form |
+| Admin (for reviewers) | `reviewer@krikbuzz.app` | `krikbuzz-review-2026` |
 | Fan   | Sign up from the app with any email (takes 5 seconds) | |
 
-The admin email and password are shared privately in the submission form, not here, because this repository is public. The admin account is created at startup from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, so no password is stored in the code either. Only the admin can call `POST /api/matches/:id/simulate`.
+The reviewer admin is a demo account made for testing: it can do what the admin can, which is only `POST /api/matches/:id/simulate` (restart the demo match). It is created at startup and can be turned off with `REVIEWER_ADMIN=false`. The owner's own admin account comes from `ADMIN_EMAIL` / `ADMIN_PASSWORD` set in the Render dashboard and is not published.
 
 ## Feature status
 

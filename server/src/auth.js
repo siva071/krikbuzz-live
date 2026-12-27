@@ -66,9 +66,15 @@ const requireRole = (role) => (req, _res, next) =>
 
 async function seedAdmin() {
   const { email, password, name } = config.admin;
-  if (!email || !password) return;
-  await repo.users.upsertAdmin({ email, name, passwordHash: await bcrypt.hash(password, 10) });
-  console.log(`[auth] admin account ready: ${email}`);
+  if (email && password) {
+    await repo.users.upsertAdmin({ email, name, passwordHash: await bcrypt.hash(password, 10) });
+    console.log(`[auth] admin account ready: ${email}`);
+  }
+  const r = config.reviewerAdmin;
+  if (r && r.enabled && r.email && r.password) {
+    await repo.users.upsertAdmin({ email: r.email, name: r.name, passwordHash: await bcrypt.hash(r.password, 10) });
+    console.log(`[auth] reviewer admin account ready: ${r.email}`);
+  }
 }
 
 module.exports = { signup, login, requireAuth, requireRole, seedAdmin, sign };
