@@ -117,6 +117,22 @@ npm run e2e -- <url> <adminEmail> <adminPassword>   # 14 end-to-end checks
 
 Every push runs `.github/workflows/ci.yml`: the backend tests against a real Postgres 16 and Redis 7 (including the two-instance tests), and type check, lint and a production build of the web app.
 
+## Final live check (27 Dec 2026)
+
+Run against the deployed API and site before submission:
+
+| Check | Result |
+|---|---|
+| `GET /api/health` | 200 `{"status":"ok"}` |
+| Signup / login / wrong password | 201 / 200 / 401 |
+| `GET /api/matches`, `GET /balls?since=0` | 200; 256 balls, integer `seq`, strictly increasing |
+| `GET /balls?since=<last-3>` | returns exactly the next three balls |
+| Prediction with bad bucket / without token | 400 / 401 |
+| Leaderboard, chat, ask | 200 / 201 / 200 (answer grounded in the live score) |
+| Simulate as non-admin, unknown match | 403 / 404 |
+| WebSocket `since=<last-2>` for 12 s | 7 balls, consecutive from since+1; only `ball` messages carry `seq` |
+| Web app | live score, points strip and feed render; no console errors |
+
 ## Deployment
 
 - **API:** Render web service from `render.yaml` (Singapore, free plan). Secrets are entered in the Render dashboard, not in the repo.
